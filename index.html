@@ -38,7 +38,7 @@
         <span id="db-status-text">โหมดออฟไลน์</span>
       </div>
       <button id="btn-sound" class="btn-tool" title="เปิด/ปิดเสียงเอฟเฟกต์">🔊 เสียง: เปิด</button>
-      <button id="btn-fullscreen" class="btn-tool btn-gold" title="ฉายเต็มจอหน้าห้อง">⛶ เต็มจอ</button>
+      <button id="btn-fullscreen" class="btn-tool btn-gold" title="ฉายเต็มจอแนวนอน (TV Mode)">⛶ เต็มจอแนวนอน</button>
     </div>
   </header>
 
@@ -113,13 +113,30 @@
       <!-- โหมด 1: วงล้อ -->
       <section id="panel-wheel" class="mode-panel active">
         <div class="stage-card wheel-stage">
-          <div class="wheel-wrapper">
-            <div class="wheel-pointer" aria-hidden="true">▼</div>
-            <canvas id="wheel-canvas" width="560" height="560"></canvas>
+          <div class="subbar wheel-options-bar">
+            <div class="wheel-toggles">
+              <label class="wheel-check">
+                <input type="checkbox" id="toggle-wheel-unequal" />
+                <span>📐 องศาช่องไม่เท่ากัน</span>
+              </label>
+              <label class="wheel-check">
+                <input type="checkbox" id="toggle-wheel-fakeout" />
+                <span>🎭 แบบหลอก (ทำท่าหยุดแล้วถอยกลับ)</span>
+              </label>
+            </div>
+            <div class="subbar-actions">
+              <button id="btn-randomize-slices" class="btn-tool hidden">🔀 สุ่มขนาดช่องใหม่</button>
+            </div>
           </div>
-          <div class="stage-controls">
-            <button id="btn-spin-wheel" class="btn-hero btn-gold">🎯 หมุนวงล้อเลย!</button>
-            <div id="wheel-status" class="stage-hint">พร้อมหมุนวงล้อ</div>
+          <div class="wheel-main-layout">
+            <div class="wheel-wrapper">
+              <div class="wheel-pointer" aria-hidden="true">▼</div>
+              <canvas id="wheel-canvas" width="560" height="560"></canvas>
+            </div>
+            <div class="stage-controls">
+              <button id="btn-spin-wheel" class="btn-hero btn-gold">🎯 หมุนวงล้อเลย!</button>
+              <div id="wheel-status" class="stage-hint">พร้อมหมุนวงล้อ</div>
+            </div>
           </div>
         </div>
       </section>
@@ -141,13 +158,15 @@
       <!-- โหมด 3: ตู้คีบตุ๊กตา -->
       <section id="panel-claw" class="mode-panel">
         <div class="stage-card claw-stage">
-          <div class="claw-machine-frame">
-            <div class="claw-marquee">★ SUPER CLAW SHOW ★</div>
-            <canvas id="claw-canvas" width="820" height="480"></canvas>
-          </div>
-          <div class="stage-controls">
-            <button id="btn-start-claw" class="btn-hero btn-pink">🪙 หยอดเหรียญ &amp; คีบเลย!</button>
-            <div id="claw-status" class="stage-hint">กดปุ่มเพื่อหยอดเหรียญและปล่อยขาคีบสุ่มตุ๊กตา</div>
+          <div class="claw-main-layout">
+            <div class="claw-machine-frame">
+              <div class="claw-marquee">★ SUPER CLAW SHOW ★</div>
+              <canvas id="claw-canvas" width="820" height="480"></canvas>
+            </div>
+            <div class="stage-controls">
+              <button id="btn-start-claw" class="btn-hero btn-pink">🪙 หยอดเหรียญ &amp; คีบเลย!</button>
+              <div id="claw-status" class="stage-hint">กดปุ่มเพื่อหยอดเหรียญและปล่อยขาคีบสุ่มตุ๊กตา</div>
+            </div>
           </div>
         </div>
       </section>
@@ -206,6 +225,21 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- ปุ่มลอยมุมจอสำหรับโหมดแนวนอนเต็มจอ (TV Mode) -->
+  <div id="tv-floating-bar" class="tv-floating-bar hidden">
+    <div class="tv-mode-menu-wrap">
+      <button id="btn-tv-mode-toggle" class="tv-float-btn" title="สลับโหมดการสุ่ม">☰ โหมด</button>
+      <div id="tv-mode-menu" class="tv-mode-menu hidden" role="menu">
+        <button class="tv-mode-item active" data-mode="wheel" role="menuitem">🎡 วงล้อ</button>
+        <button class="tv-mode-item" data-mode="cards" role="menuitem">🃏 เปิดป้าย</button>
+        <button class="tv-mode-item" data-mode="claw" role="menuitem">🧸 ตู้คีบตุ๊กตา</button>
+        <button class="tv-mode-item" data-mode="race" role="menuitem">🏁 แข่งขันเข้าเส้นชัย</button>
+        <button class="tv-mode-item" data-mode="camera" role="menuitem">📷 กล้อง AI ตรวจจับ</button>
+      </div>
+    </div>
+    <button id="btn-tv-exit" class="tv-float-btn tv-float-exit" title="ออกจากโหมดเต็มจอ">✕ ออก</button>
   </div>
 
   <!-- หน้าต่างประกาศผลผู้โชคดี -->
