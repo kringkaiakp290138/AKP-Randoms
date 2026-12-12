@@ -77,6 +77,12 @@ const SoundFX = {
     this.tone(360, 0.14, "triangle", 0.12, 0.1);
   },
 
+  fakeout() {
+    this.tone(620, 0.1, "sawtooth", 0.14, 0);
+    this.tone(490, 0.12, "sawtooth", 0.14, 0.09);
+    this.tone(740, 0.18, "triangle", 0.16, 0.2);
+  },
+
   countdown(go = false) {
     if (go) {
       this.tone(880, 0.16, "sawtooth", 0.18, 0);
@@ -131,11 +137,15 @@ const state = {
   noRepeat: true,
   drawCount: 1,
   isBusy: false,
+  isTvFullscreen: false,
   db: null,
   isFirebaseOnline: false,
 
   // โหมดวงล้อ
   wheelRotation: 0,
+  wheelUnequal: false,
+  wheelFakeout: false,
+  wheelWeights: {},
 
   // โหมดเปิดป้าย
   cardOrder: [],
@@ -173,12 +183,14 @@ function cacheDom() {
     "student-textarea", "btn-save-students", "stat-total", "stat-remaining", "stat-picked",
     "toggle-no-repeat", "draw-count", "btn-reset-picked", "picked-chips",
     "wheel-canvas", "btn-spin-wheel", "wheel-status",
+    "toggle-wheel-unequal", "toggle-wheel-fakeout", "btn-randomize-slices",
     "btn-shuffle-cards", "btn-auto-flip", "cards-grid",
     "claw-canvas", "btn-start-claw", "claw-status",
     "race-theme-select", "btn-start-race", "race-countdown", "race-leader-bar", "race-canvas-wrap", "race-canvas",
     "camera-model-select", "btn-cam-start", "btn-cam-switch", "btn-cam-pick", "btn-cam-stop",
     "camera-status", "camera-video", "camera-canvas",
-    "winner-modal", "winner-list", "winner-snapshot-wrap", "winner-snapshot", "btn-close-winner"
+    "winner-modal", "winner-list", "winner-snapshot-wrap", "winner-snapshot", "btn-close-winner",
+    "tv-floating-bar", "btn-tv-mode-toggle", "tv-mode-menu", "btn-tv-exit"
   ];
   ids.forEach((id) => {
     dom[id] = document.getElementById(id);
@@ -427,8 +439,56 @@ function pickRandomUnique(pool, count) {
 
 /* ============================================================================
    5. โหมด 1: วงล้อ (WHEEL OF FORTUNE)
+   - รองรับองศาช่องไม่เท่ากัน (สุ่มอัตโนมัติ) และแบบหลอก (ทำท่าหยุดแล้วถอยหลังกลับ)
+   - สามารถติ๊กใช้งานร่วมกันได้
    ============================================================================ */
-function drawWheel(highlightName = null) {
+function randomizeWheelWeights(pool = getEligiblePool()) {
+  const nextWeights = {};
+  pool.forEach((name) => {
+    nextWeights[name] = Math.pow(Math.random(), 1.7) * 3.8 + 0.2;
+  });
+  state.wheelWeights = nextWeights;
+}
+
+function getWheelSlices(pool) {
+  const n = pool.length;
+  const twoPi = Math.PI * 2;
+  if (n === 0) return [];
+
+  if (!state.wheelUnequal || n === 1) {
+    const arc = twoPi / n;
+    return pool.map((name, i) => ({
+      name,
+      start: i * arc,
+      end: i === n - 1 ? twoPi : (i + 1) * arc,
+      angle: arc
+    }));
+  }
+
+  // สร้างน้ำหนักสุ่มให้รายชื่อใหม่ที่ยังไม่มีน้ำหนัก
+  const rawWeights = pool.map((name) => {
+    if (typeof state.wheelWeights[name] !== "number") {
+      state.wheelWeights[name] = Math.pow(Math.random(), 1.7) * 3.8 + 0.2;
+    }
+    return state.wheelWeights[name];
+  });
+
+  const totalWeight = rawWeights.reduce((sum, w) => sum + w, 0) || n;
+  const minAngle = Math.min(twoPi / (n * 2.8), 0.11);
+  const remainingAngle = twoPi - n * minAngle;
+
+  const slices = [];
+  let acc = 0;
+  for (let i = 0; i < n; i++) {
+    const angle = minAngle + remainingAngle * (rawWeights[i] / totalWeight);
+    const end = i === n - 1 ? twoPi : acc + angle;
+    slices.push({ name: pool[i], start: acc, end, angle: end - acc });
+    acc = end;
+  }
+  return slices;
+}
+
+function drawWheel(highlightName = null, poolOverride = null) {
   const canvas = dom["wheel-canvas"];
   const ctx = canvas.getContext("2d");
   const w = canvas.width;
@@ -461,7 +521,7 @@ function drawWheel(highlightName = null) {
     ctx.fill();
   }
 
-  const pool = getEligiblePool();
+  const pool = poolOverride || getEligiblePool();
   if (pool.length === 0) {
     ctx.beginPath();
     ctx.arc(cx, cy, wheelR, 0, Math.PI * 2);
@@ -475,10 +535,11 @@ function drawWheel(highlightName = null) {
     return;
   }
 
-  const arc = (Math.PI * 2) / pool.length;
-  for (let i = 0; i < pool.length; i++) {
-    const start = state.wheelRotation + i * arc;
-    const end = start + arc;
+  const slices = getWheelSlices(pool);
+  for (let i = 0; i < slices.length; i++) {
+    const slice = slices[i];
+    const start = state.wheelRotation + slice.start;
+    const end = state.wheelRotation + slice.end;
 
     ctx.beginPath();
     ctx.moveTo(cx, cy);
@@ -486,25 +547,27 @@ function drawWheel(highlightName = null) {
     ctx.closePath();
 
     const baseColor = WHEEL_COLORS[i % WHEEL_COLORS.length];
-    ctx.fillStyle = highlightName && pool[i] === highlightName ? "#ffffff" : baseColor;
+    ctx.fillStyle = highlightName && slice.name === highlightName ? "#ffffff" : baseColor;
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = "rgba(19, 7, 46, 0.7)";
     ctx.stroke();
 
-    // ข้อความชื่อนักเรียน
+    // ข้อความชื่อนักเรียน (ปรับขนาดตัวอักษรให้เหมาะกับความกว้างแต่ละช่อง)
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(start + arc / 2);
+    ctx.rotate(start + slice.angle / 2);
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
 
-    const fontSize = Math.max(11, Math.min(22, Math.floor(290 / pool.length)));
+    const fontSize = state.wheelUnequal
+      ? Math.max(10, Math.min(22, Math.floor(slice.angle * wheelR * 0.28)))
+      : Math.max(11, Math.min(22, Math.floor(290 / pool.length)));
     ctx.font = `700 ${fontSize}px Kanit`;
-    const isLightBg = baseColor === "#FFD500" || baseColor === "#00E5FF" || baseColor === "#00E676" || (highlightName && pool[i] === highlightName);
+    const isLightBg = baseColor === "#FFD500" || baseColor === "#00E5FF" || baseColor === "#00E676" || (highlightName && slice.name === highlightName);
     ctx.fillStyle = isLightBg ? "#180833" : "#ffffff";
 
-    const label = pool[i].length > 15 ? pool[i].slice(0, 14) + "…" : pool[i];
+    const label = slice.name.length > 15 ? slice.name.slice(0, 14) + "…" : slice.name;
     ctx.fillText(label, wheelR - 14, 0);
     ctx.restore();
   }
@@ -525,46 +588,86 @@ function drawWheel(highlightName = null) {
   ctx.fillText("SPIN", cx, cy + 1);
 }
 
-function getWheelIndexAtTop(poolLength, rotation) {
-  const arc = (Math.PI * 2) / poolLength;
-  const pointerAngle = ((3 * Math.PI) / 2 - (rotation % (Math.PI * 2)) + Math.PI * 4) % (Math.PI * 2);
-  return Math.floor(pointerAngle / arc) % poolLength;
+function getWheelIndexAtTop(slices, rotation) {
+  const twoPi = Math.PI * 2;
+  const pointerAngle = (((3 * Math.PI) / 2 - rotation) % twoPi + twoPi) % twoPi;
+  for (let i = 0; i < slices.length; i++) {
+    if (pointerAngle >= slices[i].start && pointerAngle < slices[i].end) {
+      return i;
+    }
+  }
+  return slices.length - 1;
 }
 
-function spinSingleRound(pool, durationMs) {
+function animateWheelSegment(slices, pool, fromRot, toRot, durationMs, easingFn, tickBasePitch = 680) {
   return new Promise((resolve) => {
-    const startRot = state.wheelRotation;
-    const extraSpins = (5 + Math.random() * 4) * Math.PI * 2;
-    const targetRot = startRot + extraSpins;
     const startTime = performance.now();
-    let lastIdx = getWheelIndexAtTop(pool.length, startRot);
+    let lastIdx = getWheelIndexAtTop(slices, fromRot);
 
     function frame(now) {
       const elapsed = now - startTime;
       const t = Math.min(1, elapsed / durationMs);
-      const easeOut = 1 - Math.pow(1 - t, 4);
-      state.wheelRotation = startRot + (targetRot - startRot) * easeOut;
+      const progress = easingFn(t);
+      state.wheelRotation = fromRot + (toRot - fromRot) * progress;
 
-      const currentIdx = getWheelIndexAtTop(pool.length, state.wheelRotation);
+      const currentIdx = getWheelIndexAtTop(slices, state.wheelRotation);
       if (currentIdx !== lastIdx) {
-        SoundFX.tick(680 + (1 - t) * 260);
+        SoundFX.tick(tickBasePitch + (1 - t) * 240);
         lastIdx = currentIdx;
       }
 
-      drawWheel();
+      drawWheel(null, pool);
 
       if (t < 1) {
         requestAnimationFrame(frame);
       } else {
-        const winnerIndex = getWheelIndexAtTop(pool.length, state.wheelRotation);
-        const winnerName = pool[winnerIndex];
-        drawWheel(winnerName);
-        resolve(winnerName);
+        resolve();
       }
     }
 
     requestAnimationFrame(frame);
   });
+}
+
+async function spinSingleRound(pool, durationMs) {
+  const slices = getWheelSlices(pool);
+  const startRot = state.wheelRotation;
+  const extraSpins = (5 + Math.random() * 4) * Math.PI * 2;
+  const targetRot = startRot + extraSpins;
+
+  const easeOutQuart = (t) => 1 - Math.pow(1 - t, 4);
+  await animateWheelSegment(slices, pool, startRot, targetRot, durationMs, easeOutQuart, 680);
+
+  // โหมดแบบหลอก: ทำท่าจะหยุดแล้วหมุนถอยหลังกลับ
+  if (state.wheelFakeout && pool.length > 1) {
+    const fakeIdx = getWheelIndexAtTop(slices, state.wheelRotation);
+    dom["wheel-status"].textContent = `เกือบหยุดที่ "${pool[fakeIdx]}"... เอ๊ะ?!`;
+    await sleep(420 + Math.random() * 200);
+
+    SoundFX.fakeout();
+    dom["wheel-status"].textContent = "🎭 อ๊ะ! วงล้อหมุนถอยหลังกลับแล้ว!";
+
+    const reverseFrom = state.wheelRotation;
+    const reverseSpan = (0.45 + Math.random() * 0.95) * Math.PI * 2;
+    const reverseTo = reverseFrom - reverseSpan;
+    const reverseDuration = 1800 + Math.random() * 600;
+
+    // เร่งออกตัวถอยหลังเล็กน้อยแล้วค่อยๆ ชะลอหยุดอย่างนุ่มนวล
+    const easeReverse = (t) => (t < 0.2 ? (4.8 / 0.704) * t * t : 1 - Math.pow(1 - t, 3) / 0.704);
+    await animateWheelSegment(slices, pool, reverseFrom, reverseTo, reverseDuration, easeReverse, 540);
+  }
+
+  const winnerIndex = getWheelIndexAtTop(slices, state.wheelRotation);
+  const winnerName = pool[winnerIndex];
+  drawWheel(winnerName, pool);
+  return winnerName;
+}
+
+function setWheelControlsDisabled(disabled) {
+  dom["btn-spin-wheel"].disabled = disabled;
+  dom["toggle-wheel-unequal"].disabled = disabled;
+  dom["toggle-wheel-fakeout"].disabled = disabled;
+  dom["btn-randomize-slices"].disabled = disabled;
 }
 
 async function handleSpinWheel() {
@@ -573,7 +676,7 @@ async function handleSpinWheel() {
   if (!check) return;
 
   state.isBusy = true;
-  dom["btn-spin-wheel"].disabled = true;
+  setWheelControlsDisabled(true);
 
   const winners = [];
   for (let round = 0; round < check.actualCount; round++) {
@@ -602,7 +705,7 @@ async function handleSpinWheel() {
   showWinnerModal(winners);
 
   state.isBusy = false;
-  dom["btn-spin-wheel"].disabled = false;
+  setWheelControlsDisabled(false);
 }
 
 /* ============================================================================
@@ -1500,6 +1603,12 @@ function switchMode(mode) {
   document.querySelectorAll(".mode-tab").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mode === mode);
   });
+  document.querySelectorAll(".tv-mode-item").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mode === mode);
+  });
+  if (dom["tv-mode-menu"]) {
+    dom["tv-mode-menu"].classList.add("hidden");
+  }
   document.querySelectorAll(".mode-panel").forEach((panel) => {
     panel.classList.toggle("active", panel.id === `panel-${mode}`);
   });
@@ -1527,18 +1636,99 @@ function bindEvents() {
     dom["btn-sound"].textContent = SoundFX.enabled ? "🔊 เสียง: เปิด" : "🔇 เสียง: ปิด";
   });
 
+  const applyTvFullscreenState = (active) => {
+    state.isTvFullscreen = active;
+    document.body.classList.toggle("tv-fullscreen", active);
+    dom["tv-floating-bar"].classList.toggle("hidden", !active);
+    dom["tv-mode-menu"].classList.add("hidden");
+    dom["btn-fullscreen"].textContent = active ? "✕ ออกจากเต็มจอ" : "⛶ เต็มจอแนวนอน";
+    dom["sidebar"].classList.toggle("collapsed", active);
+  };
+
+  const enterTvFullscreen = async () => {
+    applyTvFullscreenState(true);
+    const el = document.documentElement;
+    try {
+      if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+        if (el.requestFullscreen) {
+          await el.requestFullscreen();
+        } else if (el.webkitRequestFullscreen) {
+          el.webkitRequestFullscreen();
+        }
+      }
+    } catch (_) {}
+
+    try {
+      if (screen.orientation && typeof screen.orientation.lock === "function") {
+        await screen.orientation.lock("landscape");
+      }
+    } catch (_) {}
+  };
+
+  const exitTvFullscreen = async () => {
+    try {
+      if (screen.orientation && typeof screen.orientation.unlock === "function") {
+        screen.orientation.unlock();
+      }
+    } catch (_) {}
+
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+        document.webkitExitFullscreen();
+      }
+    } catch (_) {}
+
+    applyTvFullscreenState(false);
+  };
+
   dom["btn-fullscreen"].addEventListener("click", () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {});
+    if (!state.isTvFullscreen) {
+      enterTvFullscreen();
     } else {
-      document.exitFullscreen().catch(() => {});
+      exitTvFullscreen();
     }
   });
 
-  document.addEventListener("fullscreenchange", () => {
-    const isFs = Boolean(document.fullscreenElement);
-    dom["btn-fullscreen"].textContent = isFs ? "✕ ออกจากเต็มจอ" : "⛶ เต็มจอ";
-    dom["sidebar"].classList.toggle("collapsed", isFs);
+  dom["btn-tv-exit"].addEventListener("click", () => {
+    exitTvFullscreen();
+  });
+
+  dom["btn-tv-mode-toggle"].addEventListener("click", (e) => {
+    e.stopPropagation();
+    dom["tv-mode-menu"].classList.toggle("hidden");
+  });
+
+  document.querySelectorAll(".tv-mode-item").forEach((item) => {
+    item.addEventListener("click", () => switchMode(item.dataset.mode));
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!dom["tv-mode-menu"].classList.contains("hidden") && !dom["tv-floating-bar"].contains(e.target)) {
+      dom["tv-mode-menu"].classList.add("hidden");
+    }
+  });
+
+  const handleNativeFullscreenChange = () => {
+    const isNativeFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    if (!isNativeFs && state.isTvFullscreen) {
+      try {
+        if (screen.orientation && typeof screen.orientation.unlock === "function") {
+          screen.orientation.unlock();
+        }
+      } catch (_) {}
+      applyTvFullscreenState(false);
+    }
+  };
+
+  document.addEventListener("fullscreenchange", handleNativeFullscreenChange);
+  document.addEventListener("webkitfullscreenchange", handleNativeFullscreenChange);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.isTvFullscreen && !document.fullscreenElement && !document.webkitFullscreenElement) {
+      exitTvFullscreen();
+    }
   });
 
   // จัดการห้องเรียน
@@ -1617,6 +1807,27 @@ function bindEvents() {
 
   // โหมด 1: วงล้อ
   dom["btn-spin-wheel"].addEventListener("click", handleSpinWheel);
+  dom["toggle-wheel-unequal"].addEventListener("change", (e) => {
+    if (state.isBusy) return;
+    state.wheelUnequal = e.target.checked;
+    dom["btn-randomize-slices"].classList.toggle("hidden", !state.wheelUnequal);
+    if (state.wheelUnequal) {
+      randomizeWheelWeights();
+    }
+    SoundFX.flip();
+    drawWheel();
+  });
+  dom["toggle-wheel-fakeout"].addEventListener("change", (e) => {
+    if (state.isBusy) return;
+    state.wheelFakeout = e.target.checked;
+    SoundFX.tick(720);
+  });
+  dom["btn-randomize-slices"].addEventListener("click", () => {
+    if (state.isBusy || !state.wheelUnequal) return;
+    randomizeWheelWeights();
+    SoundFX.flip();
+    drawWheel();
+  });
 
   // โหมด 2: เปิดป้าย
   dom["btn-shuffle-cards"].addEventListener("click", () => {

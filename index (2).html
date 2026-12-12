@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClassShow Randomizer — ระบบสุ่มนักเรียนสไตล์เกมโชว์</title>
+
+  <!-- Google Font: Kanit -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600;700;800&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="style.css" />
+
+  <!-- Firebase Compat SDK (Realtime Database) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
+
+  <!-- TensorFlow.js + AI Detection Models (BlazeFace & COCO-SSD) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@tensorflow-models/blazeface"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+</head>
+<body>
+  <!-- แถบด้านบน -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="btn-toggle-sidebar" class="btn-icon" title="ซ่อน/แสดงแถบรายชื่อ">☰</button>
+      <div class="brand">
+        <span class="brand-badge">LIVE</span>
+        <h1>CLASSSHOW <span>RANDOMIZER</span></h1>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div id="db-status" class="status-pill offline" title="สถานะการเชื่อมต่อ Firebase Realtime Database">
+        <span class="dot"></span>
+        <span id="db-status-text">โหมดออฟไลน์</span>
+      </div>
+      <button id="btn-sound" class="btn-tool" title="เปิด/ปิดเสียงเอฟเฟกต์">🔊 เสียง: เปิด</button>
+      <button id="btn-fullscreen" class="btn-tool btn-gold" title="ฉายเต็มจอแนวนอน (TV Mode)">⛶ เต็มจอแนวนอน</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- แถบจัดการห้องเรียนและกติกา -->
+    <aside id="sidebar" class="sidebar">
+      <section class="panel-card">
+        <div class="panel-title">🏫 จัดการห้องเรียน</div>
+        <div class="class-row">
+          <select id="class-select" aria-label="เลือกห้องเรียน"></select>
+        </div>
+        <div class="class-actions">
+          <button id="btn-add-class" class="btn-sm btn-cyan">+ เพิ่มห้อง</button>
+          <button id="btn-rename-class" class="btn-sm btn-outline">เปลี่ยนชื่อ</button>
+          <button id="btn-delete-class" class="btn-sm btn-danger">ลบห้อง</button>
+        </div>
+      </section>
+
+      <section class="panel-card">
+        <div class="panel-title">⚙️ กติกาการสุ่ม</div>
+        <label class="switch-row">
+          <span>สุ่มแล้วไม่ซ้ำ (ตัดชื่อออกชั่วคราว)</span>
+          <input type="checkbox" id="toggle-no-repeat" checked />
+        </label>
+
+        <div class="count-row">
+          <label for="draw-count">สุ่มครั้งละ (คน):</label>
+          <input type="number" id="draw-count" min="1" max="50" value="1" />
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">ทั้งหมด</span>
+            <strong id="stat-total">0</strong>
+          </div>
+          <div class="stat-box stat-cyan">
+            <span class="stat-label">คงเหลือ</span>
+            <strong id="stat-remaining">0</strong>
+          </div>
+          <div class="stat-box stat-pink">
+            <span class="stat-label">สุ่มแล้ว</span>
+            <strong id="stat-picked">0</strong>
+          </div>
+        </div>
+
+        <button id="btn-reset-picked" class="btn-full btn-outline">↺ รีเซ็ตชื่อที่สุ่มแล้ว</button>
+      </section>
+
+      <section class="panel-card flex-grow">
+        <div class="panel-title">📋 รายชื่อนักเรียน (1 บรรทัด = 1 คน)</div>
+        <textarea id="student-textarea" placeholder="พิมพ์หรือวางรายชื่อนักเรียนทีละบรรทัด..."></textarea>
+        <button id="btn-save-students" class="btn-full btn-emerald">💾 บันทึกรายชื่อห้องนี้</button>
+
+        <div class="picked-section">
+          <div class="picked-header">รายชื่อที่ออกไปแล้ว:</div>
+          <div id="picked-chips" class="picked-chips"></div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- พื้นที่เวทีหลัก -->
+    <main class="stage-area">
+      <!-- แท็บเลือกโหมดการสุ่ม -->
+      <nav class="mode-tabs" role="tablist">
+        <button class="mode-tab active" data-mode="wheel">🎡 วงล้อ</button>
+        <button class="mode-tab" data-mode="cards">🃏 เปิดป้าย</button>
+        <button class="mode-tab" data-mode="claw">🧸 ตู้คีบตุ๊กตา</button>
+        <button class="mode-tab" data-mode="race">🏁 แข่งขันเข้าเส้นชัย</button>
+        <button class="mode-tab" data-mode="camera">📷 กล้อง AI ตรวจจับ</button>
+      </nav>
+
+      <!-- โหมด 1: วงล้อ -->
+      <section id="panel-wheel" class="mode-panel active">
+        <div class="stage-card wheel-stage">
+          <div class="subbar wheel-options-bar">
+            <div class="wheel-toggles">
+              <label class="wheel-check">
+                <input type="checkbox" id="toggle-wheel-unequal" />
+                <span>📐 องศาช่องไม่เท่ากัน</span>
+              </label>
+              <label class="wheel-check">
+                <input type="checkbox" id="toggle-wheel-fakeout" />
+                <span>🎭 แบบหลอก (ทำท่าหยุดแล้วถอยกลับ)</span>
+              </label>
+            </div>
+            <div class="subbar-actions">
+              <button id="btn-randomize-slices" class="btn-tool hidden">🔀 สุ่มขนาดช่องใหม่</button>
+            </div>
+          </div>
+          <div class="wheel-main-layout">
+            <div class="wheel-wrapper">
+              <div class="wheel-pointer" aria-hidden="true">▼</div>
+              <canvas id="wheel-canvas" width="560" height="560"></canvas>
+            </div>
+            <div class="stage-controls">
+              <button id="btn-spin-wheel" class="btn-hero btn-gold">🎯 หมุนวงล้อเลย!</button>
+              <div id="wheel-status" class="stage-hint">พร้อมหมุนวงล้อ</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- โหมด 2: เปิดป้าย -->
+      <section id="panel-cards" class="mode-panel">
+        <div class="stage-card cards-stage">
+          <div class="subbar">
+            <div class="subbar-info">คลิกเลือกป้ายด้วยตัวเอง หรือกดสุ่มเปิดอัตโนมัติ</div>
+            <div class="subbar-actions">
+              <button id="btn-shuffle-cards" class="btn-tool">🔀 สลับตำแหน่งป้าย</button>
+              <button id="btn-auto-flip" class="btn-tool btn-pink">✨ สุ่มเปิดอัตโนมัติ</button>
+            </div>
+          </div>
+          <div id="cards-grid" class="cards-grid"></div>
+        </div>
+      </section>
+
+      <!-- โหมด 3: ตู้คีบตุ๊กตา -->
+      <section id="panel-claw" class="mode-panel">
+        <div class="stage-card claw-stage">
+          <div class="claw-main-layout">
+            <div class="claw-machine-frame">
+              <div class="claw-marquee">★ SUPER CLAW SHOW ★</div>
+              <canvas id="claw-canvas" width="820" height="480"></canvas>
+            </div>
+            <div class="stage-controls">
+              <button id="btn-start-claw" class="btn-hero btn-pink">🪙 หยอดเหรียญ &amp; คีบเลย!</button>
+              <div id="claw-status" class="stage-hint">กดปุ่มเพื่อหยอดเหรียญและปล่อยขาคีบสุ่มตุ๊กตา</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- โหมด 4: แข่งขันเข้าเส้นชัย -->
+      <section id="panel-race" class="mode-panel">
+        <div class="stage-card race-stage">
+          <div class="subbar">
+            <div class="theme-picker">
+              <label for="race-theme-select">ธีมสนามแข่ง:</label>
+              <select id="race-theme-select">
+                <option value="duck">🦆 เป็ดว่ายน้ำ</option>
+                <option value="car">🏎️ รถแข่ง</option>
+                <option value="horse">🐎 ม้าแข่ง</option>
+                <option value="rocket">🚀 จรวดอวกาศ</option>
+              </select>
+            </div>
+            <div id="race-leader-bar" class="leader-bar">ผู้นำปัจจุบัน: —</div>
+            <button id="btn-start-race" class="btn-tool btn-gold">🏁 เริ่มแข่งขัน!</button>
+          </div>
+
+          <div class="race-viewport">
+            <div id="race-countdown" class="countdown-overlay hidden">3</div>
+            <div id="race-canvas-wrap" class="race-canvas-wrap">
+              <canvas id="race-canvas" width="900" height="440"></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- โหมด 5: กล้อง AI ตรวจจับใบหน้า/ตัวบุคคล -->
+      <section id="panel-camera" class="mode-panel">
+        <div class="stage-card camera-stage">
+          <div class="subbar">
+            <div class="theme-picker">
+              <label for="camera-model-select">โหมด AI:</label>
+              <select id="camera-model-select">
+                <option value="blazeface">ตรวจจับใบหน้า (BlazeFace)</option>
+                <option value="coco-ssd">ตรวจจับตัวบุคคล (COCO-SSD)</option>
+              </select>
+            </div>
+            <div class="subbar-actions">
+              <button id="btn-cam-start" class="btn-tool btn-emerald">📷 เปิดกล้อง AI</button>
+              <button id="btn-cam-switch" class="btn-tool" disabled>🔄 สลับกล้อง</button>
+              <button id="btn-cam-pick" class="btn-tool btn-gold" disabled>🎯 สุ่มล็อกเป้าหมาย</button>
+              <button id="btn-cam-stop" class="btn-tool btn-danger" disabled>⏹ ปิดกล้อง</button>
+            </div>
+          </div>
+
+          <div id="camera-status" class="camera-status">กด "เปิดกล้อง AI" เพื่อเริ่มตรวจจับใบหน้าหรือตัวบุคคลในห้องเรียน</div>
+
+          <div class="camera-viewport">
+            <video id="camera-video" autoplay playsinline muted class="hidden"></video>
+            <canvas id="camera-canvas" width="840" height="472"></canvas>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ปุ่มลอยมุมจอสำหรับโหมดแนวนอนเต็มจอ (TV Mode) -->
+  <div id="tv-floating-bar" class="tv-floating-bar hidden">
+    <div class="tv-mode-menu-wrap">
+      <button id="btn-tv-mode-toggle" class="tv-float-btn" title="สลับโหมดการสุ่ม">☰ โหมด</button>
+      <div id="tv-mode-menu" class="tv-mode-menu hidden" role="menu">
+        <button class="tv-mode-item active" data-mode="wheel" role="menuitem">🎡 วงล้อ</button>
+        <button class="tv-mode-item" data-mode="cards" role="menuitem">🃏 เปิดป้าย</button>
+        <button class="tv-mode-item" data-mode="claw" role="menuitem">🧸 ตู้คีบตุ๊กตา</button>
+        <button class="tv-mode-item" data-mode="race" role="menuitem">🏁 แข่งขันเข้าเส้นชัย</button>
+        <button class="tv-mode-item" data-mode="camera" role="menuitem">📷 กล้อง AI ตรวจจับ</button>
+      </div>
+    </div>
+    <button id="btn-tv-exit" class="tv-float-btn tv-float-exit" title="ออกจากโหมดเต็มจอ">✕ ออก</button>
+  </div>
+
+  <!-- หน้าต่างประกาศผลผู้โชคดี -->
+  <div id="winner-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card winner-card">
+      <div class="winner-confetti-top">🎉 🏆 🎉</div>
+      <div class="winner-subtitle">ผู้โชคดีประจำรอบนี้คือ</div>
+      <div id="winner-list" class="winner-list"></div>
+      <div id="winner-snapshot-wrap" class="winner-snapshot-wrap hidden">
+        <img id="winner-snapshot" alt="ภาพผู้โชคดีจากกล้อง AI" />
+      </div>
+      <button id="btn-close-winner" class="btn-hero btn-gold">ตกลง / ไปต่อ!</button>
+    </div>
+  </div>
+
+
+  <script src="app.js"></script>
+</body>
+</html>
