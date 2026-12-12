@@ -1,0 +1,1665 @@
+/* ============================================================================
+   1. ตั้งค่า FIREBASE REALTIME DATABASE
+   - ตั้งค่าการเชื่อมต่อจาก Firebase Console
+   ============================================================================ */
+const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCxb7Rf3L5fMfBya96htxFAjCqFDkudo68",
+  authDomain: "random-akp.firebaseapp.com",
+  databaseURL: "https://random-akp-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "random-akp",
+  storageBucket: "random-akp.firebasestorage.app",
+  messagingSenderId: "80115163027",
+  appId: "1:80115163027:web:9c6aede0a0760a2f2e5266"
+};
+
+const STORAGE_KEYS = {
+  DATA: "classshow_randomizer_data_v1"
+};
+
+const WHEEL_COLORS = [
+  "#FF2E93", "#FFD500", "#00E5FF", "#8C30F5",
+  "#00E676", "#FF6B00", "#3B82F6", "#F43F5E"
+];
+
+const PLUSH_ICONS = ["🧸", "🐰", "🐼", "🐱", "🐶", "🦊", "🐸", "🐵", "🦄", "🐥", "🐙", "🦁"];
+
+/* ============================================================================
+   2. ระบบเสียงเอฟเฟกต์ (Web Audio API — ไม่ต้องโหลดไฟล์เสียงภายนอก)
+   ============================================================================ */
+const SoundFX = {
+  ctx: null,
+  enabled: true,
+
+  ensure() {
+    if (!this.enabled) return null;
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) this.ctx = new AudioCtx();
+    }
+    if (this.ctx && this.ctx.state === "suspended") {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  },
+
+  tone(freq, duration = 0.08, type = "triangle", volume = 0.16, delay = 0) {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration);
+  },
+
+  tick(pitch = 780) {
+    this.tone(pitch, 0.045, "triangle", 0.14);
+  },
+
+  flip() {
+    this.tone(420, 0.06, "sine", 0.14, 0);
+    this.tone(680, 0.08, "triangle", 0.14, 0.05);
+  },
+
+  coin() {
+    this.tone(988, 0.09, "square", 0.12, 0);
+    this.tone(1319, 0.22, "square", 0.12, 0.09);
+  },
+
+  clawGrab() {
+    this.tone(240, 0.12, "sawtooth", 0.1, 0);
+    this.tone(360, 0.14, "triangle", 0.12, 0.1);
+  },
+
+  countdown(go = false) {
+    if (go) {
+      this.tone(880, 0.16, "sawtooth", 0.18, 0);
+      this.tone(1175, 0.34, "triangle", 0.2, 0.12);
+    } else {
+      this.tone(523, 0.18, "sine", 0.18, 0);
+    }
+  },
+
+  win() {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((n, idx) => this.tone(n, 0.22, "triangle", 0.18, idx * 0.1));
+    this.tone(1046.5, 0.55, "sawtooth", 0.14, 0.42);
+    this.cheerBurst();
+  },
+
+  cheerBurst() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const bufferSize = Math.floor(ctx.sampleRate * 0.75);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.6));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = 1150;
+    filter.Q.value = 1.1;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.18, ctx.currentTime + 0.15);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.9);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(ctx.currentTime + 0.15);
+  }
+};
+
+/* ============================================================================
+   3. สถานะหลักของแอป & การเชื่อมโยง FIREBASE REALTIME DATABASE
+   ============================================================================ */
+const state = {
+  classrooms: {},
+  activeClassId: null,
+  activeMode: "wheel",
+  noRepeat: true,
+  drawCount: 1,
+  isBusy: false,
+  db: null,
+  isFirebaseOnline: false,
+
+  // โหมดวงล้อ
+  wheelRotation: 0,
+
+  // โหมดเปิดป้าย
+  cardOrder: [],
+
+  // โหมดตู้คีบ
+  clawDolls: [],
+  clawX: 410,
+  clawY: 66,
+  clawOpen: 0.7,
+  clawCarried: [],
+  clawAnimId: null,
+
+  // โหมดแข่งขัน
+  raceTheme: "duck",
+  racers: [],
+  raceAnimId: null,
+
+  // โหมดกล้อง AI
+  camStream: null,
+  camFacing: "environment",
+  camModelType: "blazeface",
+  camModels: { blazeface: null, "coco-ssd": null },
+  camDetections: [],
+  camRunning: false,
+  camLockedIndices: [],
+  camLoopId: null
+};
+
+const dom = {};
+
+function cacheDom() {
+  const ids = [
+    "btn-toggle-sidebar", "db-status", "db-status-text", "btn-sound", "btn-fullscreen",
+    "sidebar", "class-select", "btn-add-class", "btn-rename-class", "btn-delete-class",
+    "student-textarea", "btn-save-students", "stat-total", "stat-remaining", "stat-picked",
+    "toggle-no-repeat", "draw-count", "btn-reset-picked", "picked-chips",
+    "wheel-canvas", "btn-spin-wheel", "wheel-status",
+    "btn-shuffle-cards", "btn-auto-flip", "cards-grid",
+    "claw-canvas", "btn-start-claw", "claw-status",
+    "race-theme-select", "btn-start-race", "race-countdown", "race-leader-bar", "race-canvas-wrap", "race-canvas",
+    "camera-model-select", "btn-cam-start", "btn-cam-switch", "btn-cam-pick", "btn-cam-stop",
+    "camera-status", "camera-video", "camera-canvas",
+    "winner-modal", "winner-list", "winner-snapshot-wrap", "winner-snapshot", "btn-close-winner"
+  ];
+  ids.forEach((id) => {
+    dom[id] = document.getElementById(id);
+  });
+}
+
+function createSampleData() {
+  const roomId = "room_sample_1";
+  return {
+    classrooms: {
+      [roomId]: {
+        name: "ม.1/1 (ตัวอย่าง)",
+        students: [
+          "กานต์", "ข้าวปั้น", "ต้นกล้า", "น้ำฝน",
+          "ภูมิ", "มะลิ", "วิน", "ใบบัว",
+          "ออมสิน", "เจเจ", "แพรวา", "ภูผา"
+        ],
+        picked: []
+      }
+    },
+    activeClassId: roomId
+  };
+}
+
+function getFirebaseConfig() {
+  if (DEFAULT_FIREBASE_CONFIG.apiKey && DEFAULT_FIREBASE_CONFIG.databaseURL) {
+    return DEFAULT_FIREBASE_CONFIG;
+  }
+  return null;
+}
+
+function updateDbStatusUI(online, text) {
+  state.isFirebaseOnline = online;
+  dom["db-status"].classList.toggle("online", online);
+  dom["db-status"].classList.toggle("offline", !online);
+  dom["db-status-text"].textContent = text;
+}
+
+function initStorageAndFirebase() {
+  // โหลดจาก LocalStorage ก่อนเพื่อให้เปิดใช้ได้ทันที
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEYS.DATA) || "null");
+    if (raw && raw.classrooms && Object.keys(raw.classrooms).length > 0) {
+      state.classrooms = raw.classrooms;
+      state.activeClassId = raw.activeClassId || Object.keys(raw.classrooms)[0];
+    } else {
+      const sample = createSampleData();
+      state.classrooms = sample.classrooms;
+      state.activeClassId = sample.activeClassId;
+    }
+  } catch (_) {
+    const sample = createSampleData();
+    state.classrooms = sample.classrooms;
+    state.activeClassId = sample.activeClassId;
+  }
+
+  const fbConfig = getFirebaseConfig();
+  if (!fbConfig) {
+    updateDbStatusUI(false, "โหมดออฟไลน์");
+    renderAll();
+    return;
+  }
+
+  try {
+    if (!firebase.apps.length) {
+      firebase.initializeApp(fbConfig);
+    }
+    state.db = firebase.database();
+    updateDbStatusUI(true, "กำลังเชื่อม Firebase RTDB...");
+
+    state.db.ref(".info/connected").on("value", (snap) => {
+      if (snap.val() === true) {
+        updateDbStatusUI(true, "Firebase RTDB: เชื่อมต่อแล้ว");
+      } else {
+        updateDbStatusUI(false, "Firebase: รอการเชื่อมต่อ...");
+      }
+    });
+
+    state.db.ref("classrooms").on("value", (snapshot) => {
+      const val = snapshot.val();
+      if (val && Object.keys(val).length > 0) {
+        // แปลงให้ทุกห้องมี students และ picked เป็น Array เสมอ
+        const normalized = {};
+        Object.keys(val).forEach((id) => {
+          const r = val[id] || {};
+          normalized[id] = {
+            name: r.name || "ห้องเรียน",
+            students: Array.isArray(r.students) ? r.students.filter(Boolean) : [],
+            picked: Array.isArray(r.picked) ? r.picked.filter(Boolean) : []
+          };
+        });
+        state.classrooms = normalized;
+        if (!state.classrooms[state.activeClassId]) {
+          state.activeClassId = Object.keys(state.classrooms)[0];
+        }
+        saveToLocalOnly();
+        renderAll();
+      } else {
+        // ยังไม่มีข้อมูลบน Firebase — อัปโหลดข้อมูลเริ่มต้นขึ้นไป
+        persistData();
+      }
+    });
+  } catch (err) {
+    console.error("Firebase Init Error:", err);
+    updateDbStatusUI(false, "เชื่อมต่อ Firebase ไม่สำเร็จ (ตรวจค่า Config)");
+    renderAll();
+  }
+}
+
+function saveToLocalOnly() {
+  localStorage.setItem(
+    STORAGE_KEYS.DATA,
+    JSON.stringify({
+      classrooms: state.classrooms,
+      activeClassId: state.activeClassId
+    })
+  );
+}
+
+function persistData() {
+  saveToLocalOnly();
+  if (state.db) {
+    state.db.ref("classrooms").set(state.classrooms).catch((err) => {
+      console.error("Firebase Write Error:", err);
+    });
+  }
+}
+
+/* ============================================================================
+   4. จัดการห้องเรียนและรายชื่อ
+   ============================================================================ */
+function getActiveClass() {
+  if (!state.activeClassId || !state.classrooms[state.activeClassId]) {
+    const keys = Object.keys(state.classrooms);
+    state.activeClassId = keys[0] || null;
+  }
+  return state.activeClassId ? state.classrooms[state.activeClassId] : null;
+}
+
+function getEligiblePool() {
+  const cls = getActiveClass();
+  if (!cls) return [];
+  if (!state.noRepeat) return [...cls.students];
+  const pickedSet = new Set(cls.picked || []);
+  return cls.students.filter((name) => !pickedSet.has(name));
+}
+
+function markPicked(names) {
+  if (!state.noRepeat) return;
+  const cls = getActiveClass();
+  if (!cls) return;
+  const set = new Set(cls.picked || []);
+  names.forEach((n) => set.add(n));
+  cls.picked = Array.from(set);
+  persistData();
+  renderSidebarStats();
+}
+
+function renderSidebar() {
+  const select = dom["class-select"];
+  select.innerHTML = "";
+  Object.entries(state.classrooms).forEach(([id, cls]) => {
+    const opt = document.createElement("option");
+    opt.value = id;
+    opt.textContent = `${cls.name} (${cls.students.length} คน)`;
+    if (id === state.activeClassId) opt.selected = true;
+    select.appendChild(opt);
+  });
+
+  const active = getActiveClass();
+  dom["student-textarea"].value = active ? active.students.join("\n") : "";
+  renderSidebarStats();
+}
+
+function renderSidebarStats() {
+  const active = getActiveClass();
+  const total = active ? active.students.length : 0;
+  const pickedList = active ? active.picked || [] : [];
+  const pool = getEligiblePool();
+
+  dom["stat-total"].textContent = total;
+  dom["stat-remaining"].textContent = pool.length;
+  dom["stat-picked"].textContent = pickedList.length;
+
+  dom["picked-chips"].innerHTML = "";
+  if (pickedList.length === 0) {
+    dom["picked-chips"].innerHTML = `<span style="color:#8f85b8;font-size:0.82rem;">ยังไม่มีรายชื่อที่ถูกสุ่ม</span>`;
+  } else {
+    pickedList.forEach((name) => {
+      const span = document.createElement("span");
+      span.className = "chip";
+      span.textContent = name;
+      dom["picked-chips"].appendChild(span);
+    });
+  }
+}
+
+function renderAll() {
+  renderSidebar();
+  drawWheel();
+  buildCardsGrid(false);
+  initClawScene();
+  initRaceScene();
+}
+
+function showWinnerModal(names, snapshotDataUrl = null) {
+  dom["winner-list"].innerHTML = "";
+  names.forEach((name, idx) => {
+    const div = document.createElement("div");
+    div.className = "winner-badge";
+    div.textContent = names.length > 1 ? `อันดับ ${idx + 1}: ${name}` : name;
+    dom["winner-list"].appendChild(div);
+  });
+
+  if (snapshotDataUrl) {
+    dom["winner-snapshot"].src = snapshotDataUrl;
+    dom["winner-snapshot-wrap"].classList.remove("hidden");
+  } else {
+    dom["winner-snapshot-wrap"].classList.add("hidden");
+  }
+
+  dom["winner-modal"].classList.remove("hidden");
+  SoundFX.win();
+}
+
+function checkPoolBeforeDraw() {
+  const pool = getEligiblePool();
+  if (pool.length === 0) {
+    alert("ไม่มีรายชื่อคงเหลือให้สุ่มแล้วครับ กรุณากด 'รีเซ็ตชื่อที่สุ่มแล้ว' หรือเพิ่มรายชื่อนักเรียน");
+    return null;
+  }
+  const requested = Math.max(1, parseInt(dom["draw-count"].value, 10) || 1);
+  state.drawCount = requested;
+  const actualCount = Math.min(requested, pool.length);
+  return { pool, actualCount };
+}
+
+function pickRandomUnique(pool, count) {
+  const copy = [...pool];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy.slice(0, count);
+}
+
+/* ============================================================================
+   5. โหมด 1: วงล้อ (WHEEL OF FORTUNE)
+   ============================================================================ */
+function drawWheel(highlightName = null) {
+  const canvas = dom["wheel-canvas"];
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  const cx = w / 2;
+  const cy = h / 2;
+  const outerR = Math.min(cx, cy) - 12;
+  const wheelR = outerR - 18;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // ขอบเวทีเกมโชว์ + หลอดไฟรอบวงล้อ
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+  const rimGrad = ctx.createLinearGradient(0, 0, w, h);
+  rimGrad.addColorStop(0, "#ffd500");
+  rimGrad.addColorStop(0.5, "#ff2e93");
+  rimGrad.addColorStop(1, "#00e5ff");
+  ctx.fillStyle = rimGrad;
+  ctx.fill();
+
+  const bulbCount = 24;
+  for (let i = 0; i < bulbCount; i++) {
+    const angle = (i / bulbCount) * Math.PI * 2;
+    const bx = cx + Math.cos(angle) * (outerR - 9);
+    const by = cy + Math.sin(angle) * (outerR - 9);
+    ctx.beginPath();
+    ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = i % 2 === 0 ? "#ffffff" : "#fff176";
+    ctx.fill();
+  }
+
+  const pool = getEligiblePool();
+  if (pool.length === 0) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, wheelR, 0, Math.PI * 2);
+    ctx.fillStyle = "#2b1664";
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "700 24px Kanit";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("ไม่มีรายชื่อคงเหลือ", cx, cy);
+    return;
+  }
+
+  const arc = (Math.PI * 2) / pool.length;
+  for (let i = 0; i < pool.length; i++) {
+    const start = state.wheelRotation + i * arc;
+    const end = start + arc;
+
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, wheelR, start, end);
+    ctx.closePath();
+
+    const baseColor = WHEEL_COLORS[i % WHEEL_COLORS.length];
+    ctx.fillStyle = highlightName && pool[i] === highlightName ? "#ffffff" : baseColor;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(19, 7, 46, 0.7)";
+    ctx.stroke();
+
+    // ข้อความชื่อนักเรียน
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(start + arc / 2);
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+
+    const fontSize = Math.max(11, Math.min(22, Math.floor(290 / pool.length)));
+    ctx.font = `700 ${fontSize}px Kanit`;
+    const isLightBg = baseColor === "#FFD500" || baseColor === "#00E5FF" || baseColor === "#00E676" || (highlightName && pool[i] === highlightName);
+    ctx.fillStyle = isLightBg ? "#180833" : "#ffffff";
+
+    const label = pool[i].length > 15 ? pool[i].slice(0, 14) + "…" : pool[i];
+    ctx.fillText(label, wheelR - 14, 0);
+    ctx.restore();
+  }
+
+  // ดุมกลางวงล้อ
+  ctx.beginPath();
+  ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+  ctx.fillStyle = "#180833";
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = "#ffd500";
+  ctx.stroke();
+
+  ctx.fillStyle = "#ffd500";
+  ctx.font = "800 18px Kanit";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("SPIN", cx, cy + 1);
+}
+
+function getWheelIndexAtTop(poolLength, rotation) {
+  const arc = (Math.PI * 2) / poolLength;
+  const pointerAngle = ((3 * Math.PI) / 2 - (rotation % (Math.PI * 2)) + Math.PI * 4) % (Math.PI * 2);
+  return Math.floor(pointerAngle / arc) % poolLength;
+}
+
+function spinSingleRound(pool, durationMs) {
+  return new Promise((resolve) => {
+    const startRot = state.wheelRotation;
+    const extraSpins = (5 + Math.random() * 4) * Math.PI * 2;
+    const targetRot = startRot + extraSpins;
+    const startTime = performance.now();
+    let lastIdx = getWheelIndexAtTop(pool.length, startRot);
+
+    function frame(now) {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      const easeOut = 1 - Math.pow(1 - t, 4);
+      state.wheelRotation = startRot + (targetRot - startRot) * easeOut;
+
+      const currentIdx = getWheelIndexAtTop(pool.length, state.wheelRotation);
+      if (currentIdx !== lastIdx) {
+        SoundFX.tick(680 + (1 - t) * 260);
+        lastIdx = currentIdx;
+      }
+
+      drawWheel();
+
+      if (t < 1) {
+        requestAnimationFrame(frame);
+      } else {
+        const winnerIndex = getWheelIndexAtTop(pool.length, state.wheelRotation);
+        const winnerName = pool[winnerIndex];
+        drawWheel(winnerName);
+        resolve(winnerName);
+      }
+    }
+
+    requestAnimationFrame(frame);
+  });
+}
+
+async function handleSpinWheel() {
+  if (state.isBusy) return;
+  const check = checkPoolBeforeDraw();
+  if (!check) return;
+
+  state.isBusy = true;
+  dom["btn-spin-wheel"].disabled = true;
+
+  const winners = [];
+  for (let round = 0; round < check.actualCount; round++) {
+    const currentPool = getEligiblePool().filter((n) => !winners.includes(n));
+    if (currentPool.length === 0) break;
+
+    dom["wheel-status"].textContent =
+      check.actualCount > 1
+        ? `กำลังหมุนสุ่มคนที่ ${round + 1} / ${check.actualCount}...`
+        : "กำลังหมุนวงล้อ...";
+
+    const dur = round === 0 ? 3800 : Math.max(1200, 2000 - round * 120);
+    const chosen = await spinSingleRound(currentPool, dur);
+    winners.push(chosen);
+
+    if (round < check.actualCount - 1) {
+      dom["wheel-status"].textContent = `ได้คนที่ ${round + 1}: ${chosen} — เตรียมหมุนต่อ!`;
+      SoundFX.flip();
+      await sleep(750);
+    }
+  }
+
+  markPicked(winners);
+  drawWheel();
+  dom["wheel-status"].textContent = `ผลล่าสุด: ${winners.join(", ")}`;
+  showWinnerModal(winners);
+
+  state.isBusy = false;
+  dom["btn-spin-wheel"].disabled = false;
+}
+
+/* ============================================================================
+   6. โหมด 2: เปิดป้าย (CARD FLIP)
+   ============================================================================ */
+function buildCardsGrid(shouldShuffle = false) {
+  const cls = getActiveClass();
+  const grid = dom["cards-grid"];
+  grid.innerHTML = "";
+  if (!cls || cls.students.length === 0) {
+    grid.innerHTML = `<div style="color:#c8bef0;">ยังไม่มีรายชื่อนักเรียนในห้องนี้</div>`;
+    return;
+  }
+
+  const pickedSet = new Set(cls.picked || []);
+  const students = [...cls.students];
+
+  if (shouldShuffle || state.cardOrder.length !== students.length || !students.every((s) => state.cardOrder.includes(s))) {
+    state.cardOrder = pickRandomUnique(students, students.length);
+  }
+
+  state.cardOrder.forEach((name, idx) => {
+    const isUsed = state.noRepeat && pickedSet.has(name);
+    const card = document.createElement("div");
+    card.className = `flip-card${isUsed ? " flipped used-card" : ""}`;
+    card.dataset.name = name;
+    card.dataset.index = idx;
+
+    card.innerHTML = `
+      <div class="flip-card-inner">
+        <div class="flip-card-front">
+          <div class="card-num">${idx + 1}</div>
+          <div class="card-tag">เปิดป้าย</div>
+        </div>
+        <div class="flip-card-back">${escapeHtml(name)}</div>
+      </div>
+    `;
+
+    card.addEventListener("click", () => handleManualCardFlip(card, name));
+    grid.appendChild(card);
+  });
+}
+
+function handleManualCardFlip(cardEl, name) {
+  if (state.isBusy) return;
+  if (cardEl.classList.contains("flipped")) return;
+
+  SoundFX.flip();
+  cardEl.classList.add("flipped");
+  markPicked([name]);
+  setTimeout(() => {
+    showWinnerModal([name]);
+    if (state.noRepeat) cardEl.classList.add("used-card");
+  }, 550);
+}
+
+async function handleAutoFlipCards() {
+  if (state.isBusy) return;
+  const check = checkPoolBeforeDraw();
+  if (!check) return;
+
+  const availableCards = Array.from(dom["cards-grid"].querySelectorAll(".flip-card:not(.flipped)"));
+  if (availableCards.length === 0) {
+    buildCardsGrid(true);
+    return;
+  }
+
+  state.isBusy = true;
+  dom["btn-auto-flip"].disabled = true;
+
+  const targetCount = Math.min(check.actualCount, availableCards.length);
+  const chosenCards = pickRandomUnique(availableCards, targetCount);
+
+  // แอนิเมชันไฟวิ่งสุ่มก่อนเปิดป้าย
+  const totalSteps = 18;
+  for (let s = 0; s < totalSteps; s++) {
+    availableCards.forEach((c) => c.classList.remove("highlight"));
+    const randCard = availableCards[Math.floor(Math.random() * availableCards.length)];
+    randCard.classList.add("highlight");
+    SoundFX.tick(620 + s * 25);
+    await sleep(75 + s * 8);
+  }
+  availableCards.forEach((c) => c.classList.remove("highlight"));
+
+  const winners = [];
+  for (const card of chosenCards) {
+    card.classList.add("highlight", "flipped");
+    SoundFX.flip();
+    winners.push(card.dataset.name);
+    await sleep(320);
+    card.classList.remove("highlight");
+  }
+
+  markPicked(winners);
+  await sleep(320);
+  showWinnerModal(winners);
+
+  if (state.noRepeat) {
+    chosenCards.forEach((c) => c.classList.add("used-card"));
+  } else {
+    setTimeout(() => chosenCards.forEach((c) => c.classList.remove("flipped")), 800);
+  }
+
+  state.isBusy = false;
+  dom["btn-auto-flip"].disabled = false;
+}
+
+/* ============================================================================
+   7. โหมด 3: ตู้คีบตุ๊กตา (CLAW MACHINE)
+   ============================================================================ */
+function initClawScene(forcedWinners = []) {
+  const pool = getEligiblePool();
+  const maxVisible = 14;
+  let displayNames = pickRandomUnique(pool, Math.min(pool.length, maxVisible));
+
+  // ให้แน่ใจว่าผู้ชนะที่จะคีบอยู่ในตู้เสมอ
+  forcedWinners.forEach((w, idx) => {
+    if (!displayNames.includes(w) && displayNames.length > 0) {
+      displayNames[idx % displayNames.length] = w;
+    }
+  });
+
+  const startX = 195;
+  const endX = 760;
+  state.clawDolls = displayNames.map((name, i) => {
+    const row = i % 2;
+    const col = Math.floor(i / 2);
+    const cols = Math.max(1, Math.ceil(displayNames.length / 2));
+    const stepX = cols > 1 ? (endX - startX) / (cols - 1) : 0;
+    return {
+      name,
+      icon: PLUSH_ICONS[i % PLUSH_ICONS.length],
+      color: WHEEL_COLORS[i % WHEEL_COLORS.length],
+      x: cols > 1 ? startX + col * stepX + (row === 1 ? 18 : -10) : 480,
+      y: row === 0 ? 412 : 360,
+      grabbed: false,
+      dropped: false
+    };
+  });
+
+  state.clawX = 410;
+  state.clawY = 74;
+  state.clawOpen = 0.72;
+  state.clawCarried = [];
+  drawClawCanvas();
+}
+
+function drawClawCanvas() {
+  const canvas = dom["claw-canvas"];
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // พื้นหลังกระจกในตู้
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+  bgGrad.addColorStop(0, "#1d0c4a");
+  bgGrad.addColorStop(0.65, "#2f1570");
+  bgGrad.addColorStop(1, "#180a3d");
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // ลายไฟส่องหลังตู้
+  ctx.strokeStyle = "rgba(255,255,255,0.06)";
+  ctx.lineWidth = 2;
+  for (let x = 60; x < w; x += 70) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+
+  // ช่องปล่อยตุ๊กตา (Prize Chute) ด้านซ้าย
+  ctx.fillStyle = "rgba(0, 229, 255, 0.14)";
+  ctx.fillRect(16, 265, 134, 215);
+  ctx.strokeStyle = "#00e5ff";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(16, 265, 134, 215);
+
+  ctx.fillStyle = "#00e5ff";
+  ctx.font = "800 16px Kanit";
+  ctx.textAlign = "center";
+  ctx.fillText("ช่องรับรางวัล", 83, 294);
+  ctx.fillText("⬇", 83, 318);
+
+  // พื้นวางตุ๊กตา
+  ctx.fillStyle = "#3c1c87";
+  ctx.fillRect(154, 444, w - 164, 36);
+  ctx.strokeStyle = "#ffd500";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(154, 444, w - 164, 36);
+
+  // รางเหล็กด้านบน
+  ctx.fillStyle = "#ffd500";
+  ctx.fillRect(20, 22, w - 40, 12);
+
+  // สายเคเบิล & ตัวแขวนขาคีบ
+  const cx = state.clawX;
+  const cy = state.clawY;
+
+  ctx.fillStyle = "#ff2e93";
+  ctx.fillRect(cx - 24, 14, 48, 26);
+
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(cx, 40);
+  ctx.lineTo(cx, cy);
+  ctx.stroke();
+
+  // วาดตุ๊กตาทั้งหมด
+  state.clawDolls.forEach((doll) => {
+    if (doll.dropped) return;
+    drawPlushDoll(ctx, doll);
+  });
+
+  // วาดขาคีบ (Left & Right Prongs)
+  const spread = 14 + state.clawOpen * 32;
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  ctx.fillStyle = "#ffd500";
+  ctx.beginPath();
+  ctx.arc(0, 0, 12, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 6;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  // ขาซ้าย
+  ctx.beginPath();
+  ctx.moveTo(-6, 4);
+  ctx.lineTo(-spread, 30);
+  ctx.lineTo(-spread * 0.55, 58);
+  ctx.stroke();
+
+  // ขาขวา
+  ctx.beginPath();
+  ctx.moveTo(6, 4);
+  ctx.lineTo(spread, 30);
+  ctx.lineTo(spread * 0.55, 58);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawPlushDoll(ctx, doll) {
+  ctx.save();
+  ctx.translate(doll.x, doll.y);
+
+  // แคปซูล/กรอบสีสด
+  ctx.beginPath();
+  ctx.arc(0, 0, 31, 0, Math.PI * 2);
+  ctx.fillStyle = doll.color;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+
+  // ไอคอนตุ๊กตา
+  ctx.font = "30px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(doll.icon, 0, -2);
+
+  // ป้ายชื่อใต้ตุ๊กตา
+  const label = doll.name.length > 9 ? doll.name.slice(0, 8) + "…" : doll.name;
+  ctx.fillStyle = "rgba(15, 6, 38, 0.9)";
+  roundRect(ctx, -40, 22, 80, 20, 8);
+  ctx.fill();
+  ctx.strokeStyle = "#ffd500";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "600 12px Kanit";
+  ctx.fillText(label, 0, 33);
+
+  ctx.restore();
+}
+
+function animateClawTo(targetX, targetY, targetOpen, durationMs, onStep = null) {
+  return new Promise((resolve) => {
+    const startX = state.clawX;
+    const startY = state.clawY;
+    const startOpen = state.clawOpen;
+    const t0 = performance.now();
+
+    function frame(now) {
+      const t = Math.min(1, (now - t0) / durationMs);
+      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+      state.clawX = startX + (targetX - startX) * ease;
+      state.clawY = startY + (targetY - startY) * ease;
+      state.clawOpen = startOpen + (targetOpen - startOpen) * ease;
+
+      if (onStep) onStep(ease);
+      drawClawCanvas();
+
+      if (t < 1) {
+        requestAnimationFrame(frame);
+      } else {
+        resolve();
+      }
+    }
+    requestAnimationFrame(frame);
+  });
+}
+
+async function handleStartClaw() {
+  if (state.isBusy) return;
+  const check = checkPoolBeforeDraw();
+  if (!check) return;
+
+  state.isBusy = true;
+  dom["btn-start-claw"].disabled = true;
+
+  const winners = pickRandomUnique(check.pool, check.actualCount);
+  initClawScene(winners);
+
+  SoundFX.coin();
+  dom["claw-status"].textContent = "🪙 หยอดเหรียญแล้ว! ขาคีบกำลังเล็งเป้าหมาย...";
+
+  const targetDolls = state.clawDolls.filter((d) => winners.includes(d.name));
+  const primaryDoll = targetDolls[0] || state.clawDolls[0];
+
+  // 1. เลื่อนสแกนไปมาสร้างความลุ้น
+  await animateClawTo(240, 74, 0.85, 550);
+  SoundFX.tick(520);
+  await animateClawTo(700, 74, 0.85, 650);
+  SoundFX.tick(620);
+  await animateClawTo(primaryDoll.x, 74, 0.95, 650);
+  SoundFX.tick(760);
+
+  // 2. ปล่อยขาคีบลงไปที่ตุ๊กตา
+  dom["claw-status"].textContent = "⬇️ กำลังหย่อนขาคีบลงไปจับตุ๊กตา!";
+  await animateClawTo(primaryDoll.x, primaryDoll.y - 42, 1.0, 800);
+
+  // 3. หนีบตุ๊กตา (ถ้าสุ่มหลายคน รวบตุ๊กตาเป้าหมายขึ้นมาพร้อมกัน)
+  SoundFX.clawGrab();
+  dom["claw-status"].textContent = "✊ หนีบติดแล้ว! กำลังยกขึ้น...";
+  targetDolls.forEach((d) => { d.grabbed = true; });
+
+  await animateClawTo(primaryDoll.x, primaryDoll.y - 42, 0.2, 320, () => {
+    targetDolls.forEach((d, idx) => {
+      const offset = (idx - (targetDolls.length - 1) / 2) * 26;
+      d.x = state.clawX + offset;
+      d.y = state.clawY + 42;
+    });
+  });
+
+  // 4. ยกขึ้นด้านบน
+  await animateClawTo(primaryDoll.x, 82, 0.2, 800, () => {
+    targetDolls.forEach((d, idx) => {
+      const offset = (idx - (targetDolls.length - 1) / 2) * 24;
+      d.x = state.clawX + offset;
+      d.y = state.clawY + 42;
+    });
+  });
+
+  // 5. พาไปเหนือช่องรับรางวัลด้านซ้าย
+  dom["claw-status"].textContent = "➡️ กำลังพามาที่ช่องรับรางวัล...";
+  await animateClawTo(83, 82, 0.2, 950, () => {
+    targetDolls.forEach((d, idx) => {
+      const offset = (idx - (targetDolls.length - 1) / 2) * 18;
+      d.x = state.clawX + offset;
+      d.y = state.clawY + 42;
+    });
+  });
+
+  // 6. ปล่อยลงช่องรับรางวัล
+  await animateClawTo(83, 82, 0.95, 220);
+  const startDropY = state.clawY + 42;
+  await animateClawTo(83, 82, 0.95, 450, (t) => {
+    targetDolls.forEach((d) => {
+      d.y = startDropY + t * 340;
+    });
+  });
+
+  targetDolls.forEach((d) => { d.dropped = true; });
+  drawClawCanvas();
+
+  markPicked(winners);
+  dom["claw-status"].textContent = `🎉 คีบได้: ${winners.join(", ")}`;
+  showWinnerModal(winners);
+
+  state.isBusy = false;
+  dom["btn-start-claw"].disabled = false;
+}
+
+/* ============================================================================
+   8. โหมด 4: แข่งขันเข้าเส้นชัย (4 ธีม: เป็ด, รถแข่ง, ม้าแข่ง, จรวดอวกาศ)
+   ============================================================================ */
+const RACE_THEMES = {
+  duck: {
+    icon: "🦆",
+    bg1: "#0284c7",
+    bg2: "#0369a1",
+    laneAlt: "rgba(255,255,255,0.08)",
+    trail: "〰️",
+    flipIcon: true
+  },
+  car: {
+    icon: "🏎️",
+    bg1: "#334155",
+    bg2: "#1e293b",
+    laneAlt: "rgba(255,255,255,0.06)",
+    trail: "💨",
+    flipIcon: true
+  },
+  horse: {
+    icon: "🐎",
+    bg1: "#15803d",
+    bg2: "#166534",
+    laneAlt: "rgba(255,255,255,0.07)",
+    trail: "💨",
+    flipIcon: true
+  },
+  rocket: {
+    icon: "🚀",
+    bg1: "#0f172a",
+    bg2: "#1e1b4b",
+    laneAlt: "rgba(125,211,252,0.06)",
+    trail: "🔥",
+    flipIcon: false
+  }
+};
+
+function initRaceScene() {
+  const pool = getEligiblePool();
+  const laneH = 48;
+  const canvas = dom["race-canvas"];
+  canvas.width = 920;
+  canvas.height = Math.max(420, pool.length * laneH + 40);
+
+  state.racers = pool.map((name, idx) => ({
+    name,
+    lane: idx,
+    x: 68,
+    speed: 1.5,
+    bobOffset: Math.random() * Math.PI * 2,
+    finished: false,
+    finishRank: null,
+    color: WHEEL_COLORS[idx % WHEEL_COLORS.length]
+  }));
+
+  dom["race-leader-bar"].textContent = `ผู้เข้าแข่งขัน: ${pool.length} คน — พร้อมปล่อยตัว!`;
+  drawRaceCanvas(0);
+}
+
+function drawRaceCanvas(timeMs) {
+  const canvas = dom["race-canvas"];
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  const theme = RACE_THEMES[state.raceTheme] || RACE_THEMES.duck;
+  const finishX = w - 92;
+
+  // พื้นหลังสนาม
+  const bg = ctx.createLinearGradient(0, 0, w, 0);
+  bg.addColorStop(0, theme.bg1);
+  bg.addColorStop(1, theme.bg2);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // ดาวสำหรับธีมอวกาศ หรือคลื่นสำหรับเป็ด
+  if (state.raceTheme === "rocket") {
+    ctx.fillStyle = "rgba(255,255,255,0.65)";
+    for (let i = 0; i < 45; i++) {
+      const sx = ((i * 173) + Math.floor(timeMs * 0.03)) % w;
+      const sy = (i * 97) % h;
+      ctx.fillRect(w - sx, sy, 2.5, 2.5);
+    }
+  } else if (state.raceTheme === "duck") {
+    ctx.strokeStyle = "rgba(255,255,255,0.18)";
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 20; i++) {
+      const wx = (i * 95 + (timeMs * 0.04)) % w;
+      const wy = (i * 53) % h;
+      ctx.beginPath();
+      ctx.arc(wx, wy, 10, 0, Math.PI);
+      ctx.stroke();
+    }
+  }
+
+  // เส้นแบ่งลู่แข่ง
+  const laneH = state.racers.length > 0 ? Math.max(46, Math.floor((h - 24) / state.racers.length)) : 48;
+  state.racers.forEach((r, idx) => {
+    const yTop = 12 + idx * laneH;
+    if (idx % 2 === 1) {
+      ctx.fillStyle = theme.laneAlt;
+      ctx.fillRect(0, yTop, w, laneH);
+    }
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.setLineDash(state.raceTheme === "car" ? [14, 12] : [6, 8]);
+    ctx.beginPath();
+    ctx.moveTo(0, yTop + laneH);
+    ctx.lineTo(w, yTop + laneH);
+    ctx.stroke();
+  });
+  ctx.setLineDash([]);
+
+  // เส้นปล่อยตัว
+  ctx.strokeStyle = "rgba(255,255,255,0.6)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(94, 0);
+  ctx.lineTo(94, h);
+  ctx.stroke();
+
+  // เส้นชัยตารางหมากรุก
+  const sq = 12;
+  for (let y = 0; y < h; y += sq) {
+    for (let col = 0; col < 2; col++) {
+      ctx.fillStyle = ((Math.floor(y / sq) + col) % 2 === 0) ? "#ffffff" : "#111827";
+      ctx.fillRect(finishX + col * sq, y, sq, sq);
+    }
+  }
+
+  if (state.racers.length === 0) {
+    ctx.fillStyle = "#fff";
+    ctx.font = "700 24px Kanit";
+    ctx.textAlign = "center";
+    ctx.fillText("ไม่มีรายชื่อคงเหลือสำหรับแข่งขัน", w / 2, h / 2);
+    return;
+  }
+
+  // วาดผู้เข้าแข่งขันแต่ละลู่
+  state.racers.forEach((r, idx) => {
+    const yMid = 12 + idx * laneH + laneH / 2;
+    const bob = Math.sin(timeMs * 0.014 + r.bobOffset) * 3;
+
+    // ป้ายชื่อหน้าลู่ + ติดตามตัวละคร
+    ctx.fillStyle = r.color;
+    roundRect(ctx, 8, yMid - 13, 30, 26, 8);
+    ctx.fill();
+    ctx.fillStyle = "#14082b";
+    ctx.font = "800 13px Kanit";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(idx + 1), 23, yMid);
+
+    // เอฟเฟกต์ความเร็ว
+    if (r.x > 80 && !r.finished) {
+      ctx.font = "18px sans-serif";
+      ctx.fillText(theme.trail, r.x - 30, yMid + bob);
+    }
+
+    // ตัวละคร
+    ctx.save();
+    ctx.translate(r.x, yMid + bob);
+    if (theme.flipIcon) {
+      ctx.scale(-1, 1);
+    } else if (state.raceTheme === "rocket") {
+      ctx.rotate(Math.PI / 4);
+    }
+    ctx.font = "30px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(theme.icon, 0, 0);
+    ctx.restore();
+
+    // ป้ายชื่อนักเรียน
+    const label = r.name.length > 14 ? r.name.slice(0, 13) + "…" : r.name;
+    ctx.font = "700 14px Kanit";
+    const textW = ctx.measureText(label).width + 16;
+    const tagX = Math.max(44, r.x - textW - 22);
+
+    ctx.fillStyle = r.finishRank ? "#ffd500" : "rgba(15, 7, 36, 0.85)";
+    roundRect(ctx, tagX, yMid - 13, textW, 26, 10);
+    ctx.fill();
+
+    ctx.fillStyle = r.finishRank ? "#14082b" : "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, tagX + textW / 2, yMid);
+  });
+}
+
+async function handleStartRace() {
+  if (state.isBusy) return;
+  const check = checkPoolBeforeDraw();
+  if (!check) return;
+
+  state.isBusy = true;
+  dom["btn-start-race"].disabled = true;
+  initRaceScene();
+
+  // นับถอยหลัง 3 - 2 - 1 - GO!
+  const overlay = dom["race-countdown"];
+  overlay.classList.remove("hidden");
+  for (const step of ["3", "2", "1", "GO!"]) {
+    overlay.textContent = step;
+    SoundFX.countdown(step === "GO!");
+    await sleep(step === "GO!" ? 450 : 700);
+  }
+  overlay.classList.add("hidden");
+
+  const finishX = dom["race-canvas"].width - 96;
+  const targetWinners = check.actualCount;
+  const finishedOrder = [];
+  let lastTick = performance.now();
+
+  await new Promise((resolve) => {
+    function step(now) {
+      const dt = Math.min(40, now - lastTick) / 16.67;
+      lastTick = now;
+
+      let leader = state.racers[0];
+
+      state.racers.forEach((r) => {
+        if (r.finished) return;
+        // สุ่มจังหวะเร่งสปีด / ผ่อน เพื่อให้แซงกันได้ลุ้นตลอดทาง
+        const burst = Math.random() < 0.08 ? 2.4 + Math.random() * 2.2 : 0;
+        const base = 1.15 + Math.random() * 1.95 + burst;
+        r.speed = r.speed * 0.82 + base * 0.18;
+        r.x += r.speed * dt;
+
+        if (r.x >= finishX) {
+          r.x = finishX;
+          r.finished = true;
+          finishedOrder.push(r.name);
+          r.finishRank = finishedOrder.length;
+          SoundFX.tick(980);
+        }
+        if (r.x > leader.x) leader = r;
+      });
+
+      if (leader) {
+        dom["race-leader-bar"].textContent =
+          finishedOrder.length > 0
+            ? `เข้าเส้นชัยแล้ว: ${finishedOrder.join(", ")}`
+            : `ผู้นำปัจจุบัน: ${leader.name}`;
+      }
+
+      drawRaceCanvas(now);
+
+      if (finishedOrder.length >= targetWinners) {
+        resolve();
+      } else {
+        state.raceAnimId = requestAnimationFrame(step);
+      }
+    }
+    state.raceAnimId = requestAnimationFrame(step);
+  });
+
+  const winners = finishedOrder.slice(0, targetWinners);
+  markPicked(winners);
+  showWinnerModal(winners);
+
+  state.isBusy = false;
+  dom["btn-start-race"].disabled = false;
+}
+
+/* ============================================================================
+   9. โหมด 5: เปิดกล้อง AI ตรวจจับใบหน้า / ตัวบุคคลจริงบนเบราว์เซอร์
+   ============================================================================ */
+async function ensureCameraModel(type) {
+  if (state.camModels[type]) return state.camModels[type];
+
+  dom["camera-status"].textContent = `กำลังโหลดโมเดล AI (${type === "blazeface" ? "BlazeFace ตรวจจับใบหน้า" : "COCO-SSD ตรวจจับตัวบุคคล"})... โปรดรอสักครู่`;
+
+  if (typeof tf === "undefined") {
+    throw new Error("ยังโหลด TensorFlow.js ไม่เสร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่");
+  }
+
+  if (type === "blazeface") {
+    if (typeof blazeface === "undefined") {
+      throw new Error("ไม่พบไลบรารี BlazeFace");
+    }
+    state.camModels.blazeface = await blazeface.load();
+  } else {
+    if (typeof cocoSsd === "undefined") {
+      throw new Error("ไม่พบไลบรารี COCO-SSD");
+    }
+    state.camModels["coco-ssd"] = await cocoSsd.load();
+  }
+  return state.camModels[type];
+}
+
+async function startCameraAI() {
+  stopCameraAI();
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    dom["camera-status"].textContent = "เบราว์เซอร์นี้ไม่รองรับการเปิดกล้อง หรือต้องเปิดผ่าน HTTPS (เช่น GitHub Pages)";
+    return;
+  }
+
+  try {
+    state.camModelType = dom["camera-model-select"].value;
+    await ensureCameraModel(state.camModelType);
+
+    dom["camera-status"].textContent = "กำลังขอสิทธิ์เปิดกล้อง...";
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: state.camFacing, width: { ideal: 960 }, height: { ideal: 540 } },
+      audio: false
+    });
+
+    state.camStream = stream;
+    const video = dom["camera-video"];
+    video.srcObject = stream;
+    await video.play();
+
+    const canvas = dom["camera-canvas"];
+    canvas.width = video.videoWidth || 840;
+    canvas.height = video.videoHeight || 472;
+
+    state.camRunning = true;
+    state.camLockedIndices = [];
+    dom["btn-cam-switch"].disabled = false;
+    dom["btn-cam-pick"].disabled = false;
+    dom["btn-cam-stop"].disabled = false;
+
+    detectCameraLoop();
+  } catch (err) {
+    console.error("Camera AI Error:", err);
+    dom["camera-status"].textContent = `ไม่สามารถเปิดกล้อง AI ได้: ${err.message || "โปรดอนุญาตสิทธิ์เข้าถึงกล้อง"}`;
+  }
+}
+
+function stopCameraAI() {
+  state.camRunning = false;
+  if (state.camLoopId) {
+    cancelAnimationFrame(state.camLoopId);
+    state.camLoopId = null;
+  }
+  if (state.camStream) {
+    state.camStream.getTracks().forEach((t) => t.stop());
+    state.camStream = null;
+  }
+  state.camDetections = [];
+  state.camLockedIndices = [];
+
+  dom["btn-cam-switch"].disabled = true;
+  dom["btn-cam-pick"].disabled = true;
+  dom["btn-cam-stop"].disabled = true;
+}
+
+async function detectCameraLoop() {
+  if (!state.camRunning) return;
+
+  const video = dom["camera-video"];
+  const canvas = dom["camera-canvas"];
+  const ctx = canvas.getContext("2d");
+
+  if (video.readyState >= 2) {
+    const model = state.camModels[state.camModelType];
+    if (model && !state.isBusy) {
+      try {
+        if (state.camModelType === "blazeface") {
+          const preds = await model.estimateFaces(video, false);
+          state.camDetections = preds.map((p) => {
+            const [x1, y1] = p.topLeft;
+            const [x2, y2] = p.bottomRight;
+            return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+          });
+        } else {
+          const preds = await model.detect(video);
+          state.camDetections = preds
+            .filter((p) => p.class === "person" && p.score >= 0.42)
+            .map((p) => ({ x: p.bbox[0], y: p.bbox[1], w: p.bbox[2], h: p.bbox[3] }));
+        }
+      } catch (err) {
+        console.error("Detection frame error:", err);
+      }
+    }
+
+    drawCameraFrame(ctx, video, canvas.width, canvas.height, -1);
+
+    if (!state.isBusy) {
+      dom["camera-status"].textContent =
+        state.camDetections.length > 0
+          ? `AI ตรวจพบเป้าหมายในภาพทั้งหมด ${state.camDetections.length} คน — กด "สุ่มล็อกเป้าหมาย" ได้เลย`
+          : "กำลังสแกนหาใบหน้า/ตัวบุคคลในกล้อง... (ลองปรับมุมกล้องหรือแสงสว่าง)";
+    }
+  }
+
+  state.camLoopId = requestAnimationFrame(detectCameraLoop);
+}
+
+function drawCameraFrame(ctx, video, width, height, scanningIdx = -1) {
+  const mirror = state.camFacing === "user";
+  ctx.save();
+  if (mirror) {
+    ctx.translate(width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(video, 0, 0, width, height);
+  ctx.restore();
+
+  state.camDetections.forEach((box, idx) => {
+    const bx = mirror ? width - (box.x + box.w) : box.x;
+    const by = box.y;
+    const isLocked = state.camLockedIndices.includes(idx);
+    const isScanning = idx === scanningIdx;
+
+    ctx.lineWidth = isLocked ? 6 : isScanning ? 5 : 3;
+    ctx.strokeStyle = isLocked ? "#ffd500" : isScanning ? "#ff2e93" : "#00e5ff";
+    ctx.strokeRect(bx, by, box.w, box.h);
+
+    const tag = isLocked ? `★ ผู้โชคดี #${idx + 1}` : `คนที่ ${idx + 1}`;
+    ctx.font = "700 16px Kanit";
+    const tw = ctx.measureText(tag).width + 16;
+    ctx.fillStyle = isLocked ? "#ffd500" : isScanning ? "#ff2e93" : "rgba(0, 229, 255, 0.9)";
+    ctx.fillRect(bx, Math.max(0, by - 28), tw, 26);
+
+    ctx.fillStyle = isScanning ? "#ffffff" : "#120726";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(tag, bx + 8, Math.max(13, by - 15));
+  });
+}
+
+async function handleCameraRandomPick() {
+  if (state.isBusy || !state.camRunning) return;
+  if (state.camDetections.length === 0) {
+    alert("AI ยังตรวจไม่พบใบหน้าหรือตัวบุคคลในภาพครับ กรุณารอให้กรอบสีฟ้าขึ้นก่อน");
+    return;
+  }
+
+  state.isBusy = true;
+  state.camLockedIndices = [];
+  dom["btn-cam-pick"].disabled = true;
+  dom["camera-status"].textContent = "🎯 กำลังสุ่มสแกนล็อกเป้าหมาย...";
+
+  const video = dom["camera-video"];
+  const canvas = dom["camera-canvas"];
+  const ctx = canvas.getContext("2d");
+
+  const snapshotBoxes = [...state.camDetections];
+  const requested = Math.max(1, parseInt(dom["draw-count"].value, 10) || 1);
+  const pickCount = Math.min(requested, snapshotBoxes.length);
+
+  // วิ่งกรอบสแกนสุ่มบนภาพสด
+  const steps = 20;
+  for (let s = 0; s < steps; s++) {
+    const randIdx = Math.floor(Math.random() * snapshotBoxes.length);
+    state.camDetections = snapshotBoxes;
+    drawCameraFrame(ctx, video, canvas.width, canvas.height, randIdx);
+    SoundFX.tick(600 + s * 30);
+    await sleep(70 + s * 7);
+  }
+
+  // สุ่มล็อกผู้โชคดี
+  const allIndices = snapshotBoxes.map((_, i) => i);
+  const chosenIndices = pickRandomUnique(allIndices, pickCount);
+  state.camLockedIndices = chosenIndices;
+  drawCameraFrame(ctx, video, canvas.width, canvas.height, -1);
+
+  const snapshotUrl = canvas.toDataURL("image/png");
+  const winnerLabels = chosenIndices.map((i) => `ผู้โชคดีจากกล้อง (กรอบที่ #${i + 1})`);
+
+  dom["camera-status"].textContent = `🎉 ล็อกเป้าหมายเรียบร้อย: ${winnerLabels.join(", ")}`;
+  showWinnerModal(winnerLabels, snapshotUrl);
+
+  state.isBusy = false;
+  dom["btn-cam-pick"].disabled = false;
+}
+
+/* ============================================================================
+   10. ฟังก์ชันช่วยเหลือ & การผูกเหตุการณ์ (EVENT BINDINGS)
+   ============================================================================ */
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function switchMode(mode) {
+  if (state.isBusy) return;
+  if (state.activeMode === "camera" && mode !== "camera") {
+    stopCameraAI();
+  }
+
+  state.activeMode = mode;
+  document.querySelectorAll(".mode-tab").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mode === mode);
+  });
+  document.querySelectorAll(".mode-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `panel-${mode}`);
+  });
+
+  if (mode === "wheel") drawWheel();
+  if (mode === "cards") buildCardsGrid(false);
+  if (mode === "claw") initClawScene();
+  if (mode === "race") initRaceScene();
+}
+
+
+function bindEvents() {
+  // สลับแท็บโหมด
+  document.querySelectorAll(".mode-tab").forEach((tab) => {
+    tab.addEventListener("click", () => switchMode(tab.dataset.mode));
+  });
+
+  // แถบด้านบน
+  dom["btn-toggle-sidebar"].addEventListener("click", () => {
+    dom["sidebar"].classList.toggle("collapsed");
+  });
+
+  dom["btn-sound"].addEventListener("click", () => {
+    SoundFX.enabled = !SoundFX.enabled;
+    dom["btn-sound"].textContent = SoundFX.enabled ? "🔊 เสียง: เปิด" : "🔇 เสียง: ปิด";
+  });
+
+  dom["btn-fullscreen"].addEventListener("click", () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  });
+
+  document.addEventListener("fullscreenchange", () => {
+    const isFs = Boolean(document.fullscreenElement);
+    dom["btn-fullscreen"].textContent = isFs ? "✕ ออกจากเต็มจอ" : "⛶ เต็มจอ";
+    dom["sidebar"].classList.toggle("collapsed", isFs);
+  });
+
+  // จัดการห้องเรียน
+  dom["class-select"].addEventListener("change", (e) => {
+    state.activeClassId = e.target.value;
+    saveToLocalOnly();
+    renderAll();
+  });
+
+  dom["btn-add-class"].addEventListener("click", () => {
+    const name = prompt("กรอกชื่อห้องเรียนใหม่ (เช่น ม.2/1):");
+    if (!name || !name.trim()) return;
+    const id = `room_${Date.now()}`;
+    state.classrooms[id] = { name: name.trim(), students: [], picked: [] };
+    state.activeClassId = id;
+    persistData();
+    renderAll();
+  });
+
+  dom["btn-rename-class"].addEventListener("click", () => {
+    const cls = getActiveClass();
+    if (!cls) return;
+    const name = prompt("เปลี่ยนชื่อห้องเรียนเป็น:", cls.name);
+    if (!name || !name.trim()) return;
+    cls.name = name.trim();
+    persistData();
+    renderSidebar();
+  });
+
+  dom["btn-delete-class"].addEventListener("click", () => {
+    const keys = Object.keys(state.classrooms);
+    if (keys.length <= 1) {
+      alert("ต้องมีห้องเรียนอย่างน้อย 1 ห้องครับ");
+      return;
+    }
+    const cls = getActiveClass();
+    if (!confirm(`ต้องการลบห้อง "${cls.name}" ใช่หรือไม่?`)) return;
+    delete state.classrooms[state.activeClassId];
+    state.activeClassId = Object.keys(state.classrooms)[0];
+    persistData();
+    renderAll();
+  });
+
+  dom["btn-save-students"].addEventListener("click", () => {
+    const cls = getActiveClass();
+    if (!cls) return;
+    const lines = dom["student-textarea"].value
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    cls.students = lines;
+    cls.picked = (cls.picked || []).filter((p) => lines.includes(p));
+    persistData();
+    renderAll();
+    SoundFX.flip();
+  });
+
+  dom["toggle-no-repeat"].addEventListener("change", (e) => {
+    state.noRepeat = e.target.checked;
+    renderAll();
+  });
+
+  dom["draw-count"].addEventListener("change", (e) => {
+    state.drawCount = Math.max(1, parseInt(e.target.value, 10) || 1);
+    e.target.value = state.drawCount;
+  });
+
+  dom["btn-reset-picked"].addEventListener("click", () => {
+    const cls = getActiveClass();
+    if (!cls) return;
+    cls.picked = [];
+    persistData();
+    renderAll();
+    SoundFX.flip();
+  });
+
+  // โหมด 1: วงล้อ
+  dom["btn-spin-wheel"].addEventListener("click", handleSpinWheel);
+
+  // โหมด 2: เปิดป้าย
+  dom["btn-shuffle-cards"].addEventListener("click", () => {
+    if (state.isBusy) return;
+    SoundFX.flip();
+    buildCardsGrid(true);
+  });
+  dom["btn-auto-flip"].addEventListener("click", handleAutoFlipCards);
+
+  // โหมด 3: ตู้คีบ
+  dom["btn-start-claw"].addEventListener("click", handleStartClaw);
+
+  // โหมด 4: แข่งขันเข้าเส้นชัย
+  dom["race-theme-select"].addEventListener("change", (e) => {
+    state.raceTheme = e.target.value;
+    if (!state.isBusy) initRaceScene();
+  });
+  dom["btn-start-race"].addEventListener("click", handleStartRace);
+
+  // โหมด 5: กล้อง AI
+  dom["btn-cam-start"].addEventListener("click", startCameraAI);
+  dom["btn-cam-stop"].addEventListener("click", () => {
+    stopCameraAI();
+    dom["camera-status"].textContent = "ปิดกล้องแล้ว";
+  });
+  dom["btn-cam-switch"].addEventListener("click", () => {
+    state.camFacing = state.camFacing === "environment" ? "user" : "environment";
+    startCameraAI();
+  });
+  dom["camera-model-select"].addEventListener("change", () => {
+    if (state.camRunning) startCameraAI();
+  });
+  dom["btn-cam-pick"].addEventListener("click", handleCameraRandomPick);
+
+  // ปิดหน้าต่างผู้โชคดี
+  dom["btn-close-winner"].addEventListener("click", () => {
+    dom["winner-modal"].classList.add("hidden");
+  });
+
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  cacheDom();
+  bindEvents();
+  initStorageAndFirebase();
+});
