@@ -465,6 +465,57 @@ textarea:focus {
 }
 
 /* Mode 1: Wheel */
+.wheel-stage {
+  justify-content: flex-start;
+}
+
+.wheel-toggles {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wheel-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.wheel-check:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: var(--gold);
+}
+
+.wheel-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+
+.wheel-main-layout,
+.claw-main-layout {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
 .wheel-wrapper {
   position: relative;
   display: flex;
@@ -568,6 +619,469 @@ textarea:focus {
 }
 
 .flip-card-back {
+  transform: rotateY(180deg);
+  background: linear-gradient(145deg, #fff8d6, #ffd500);
+  color: #1c0b38;
+  font-size: 1.05rem;
+  font-weight: 800;
+  word-break: break-word;
+  box-shadow: 0 0 22px rgba(255, 213, 0, 0.45);
+}
+
+.flip-card.used-card .flip-card-back {
+  background: linear-gradient(145deg, #2d234a, #3e3166);
+  color: #b7aed8;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* Mode 3: Claw Machine */
+.claw-machine-frame {
+  width: 100%;
+  max-width: 860px;
+  border: 4px solid var(--gold);
+  border-radius: 22px;
+  overflow: hidden;
+  background: #100826;
+  box-shadow: 0 0 32px rgba(255, 46, 147, 0.35);
+}
+
+.claw-marquee {
+  text-align: center;
+  padding: 8px;
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: 2px;
+  background: linear-gradient(90deg, var(--pink), var(--gold), var(--cyan), var(--pink));
+  color: #16072f;
+}
+
+#claw-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* Mode 4: Race */
+.race-stage {
+  justify-content: flex-start;
+}
+
+.leader-bar {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--gold);
+  background: rgba(255, 213, 0, 0.14);
+  border: 1px solid rgba(255, 213, 0, 0.4);
+  padding: 6px 14px;
+  border-radius: 999px;
+}
+
+.race-viewport {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 430px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  background: #0d1b2a;
+}
+
+.race-canvas-wrap {
+  width: 100%;
+  max-height: 62vh;
+  overflow-y: auto;
+}
+
+#race-canvas {
+  display: block;
+  width: 100%;
+}
+
+.countdown-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 4, 28, 0.55);
+  font-size: 6.5rem;
+  font-weight: 800;
+  color: var(--gold);
+  text-shadow: 0 0 32px var(--pink), 0 6px 18px #000;
+  pointer-events: none;
+}
+
+/* Mode 5: Camera AI */
+.camera-stage {
+  justify-content: flex-start;
+}
+
+.camera-status {
+  width: 100%;
+  text-align: center;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(0, 229, 255, 0.14);
+  border: 1px solid rgba(0, 229, 255, 0.35);
+  color: #d6fbff;
+  font-size: 0.95rem;
+}
+
+.camera-viewport {
+  width: 100%;
+  max-width: 860px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 3px solid var(--cyan);
+  background: #070312;
+  box-shadow: 0 0 28px rgba(0, 229, 255, 0.25);
+}
+
+#camera-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* Modals */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(7, 2, 20, 0.78);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 560px;
+  background: linear-gradient(160deg, #2b1069, #150738);
+  border: 3px solid var(--gold);
+  border-radius: 24px;
+  padding: 28px 24px;
+  text-align: center;
+  box-shadow: 0 0 50px rgba(255, 213, 0, 0.35);
+  animation: popIn 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes popIn {
+  from { opacity: 0; transform: scale(0.84); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.winner-confetti-top {
+  font-size: 2.6rem;
+  margin-bottom: 4px;
+}
+
+.winner-subtitle {
+  font-size: 1.15rem;
+  color: var(--cyan);
+  margin-bottom: 14px;
+}
+
+.winner-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 18px;
+  max-height: 44vh;
+  overflow-y: auto;
+}
+
+.winner-badge {
+  background: linear-gradient(135deg, var(--gold), var(--gold-dark));
+  color: #1a0836;
+  font-size: 1.9rem;
+  font-weight: 800;
+  padding: 12px 18px;
+  border-radius: 16px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.winner-snapshot-wrap {
+  margin-bottom: 16px;
+}
+
+.winner-snapshot-wrap img {
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: 14px;
+  border: 3px solid var(--cyan);
+}
+
+
+.hidden {
+  display: none !important;
+}
+
+/* Floating Controls for TV Landscape Fullscreen */
+.tv-floating-bar {
+  position: fixed;
+  top: 12px;
+  right: 14px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 999px;
+  background: rgba(14, 5, 36, 0.78);
+  border: 1px solid rgba(255, 213, 0, 0.45);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.tv-mode-menu-wrap {
+  position: relative;
+}
+
+.tv-float-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.tv-float-exit {
+  background: linear-gradient(135deg, var(--danger), #d63031);
+  color: #fff;
+}
+
+.tv-mode-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 195px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(19, 7, 46, 0.96);
+  border: 2px solid rgba(255, 213, 0, 0.55);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tv-mode-item {
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.tv-mode-item:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.tv-mode-item.active {
+  background: linear-gradient(135deg, #4b1bb8, #8c1aff);
+  color: var(--gold);
+}
+
+/* TV Landscape Fullscreen Mode (16:9 Classroom Display) */
+body.tv-fullscreen {
+  height: 100vh;
+  overflow: hidden;
+}
+
+body.tv-fullscreen .topbar,
+body.tv-fullscreen .sidebar,
+body.tv-fullscreen .mode-tabs {
+  display: none !important;
+}
+
+body.tv-fullscreen .app-shell {
+  max-width: 100%;
+  width: 100%;
+  height: 100vh;
+  min-height: 100vh;
+  padding: 10px 14px;
+  gap: 0;
+  flex-direction: row;
+}
+
+body.tv-fullscreen .stage-area {
+  height: 100%;
+  gap: 0;
+}
+
+body.tv-fullscreen .mode-panel.active {
+  height: 100%;
+  min-height: 0;
+}
+
+body.tv-fullscreen .stage-card {
+  height: 100%;
+  min-height: 0;
+  padding: 12px 18px;
+  border-radius: 16px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+body.tv-fullscreen .subbar {
+  padding-right: 175px;
+  padding-bottom: 8px;
+}
+
+/* Wheel & Claw: Controls on the RIGHT side for max height */
+body.tv-fullscreen .wheel-main-layout,
+body.tv-fullscreen .claw-main-layout {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(18px, 3vw, 44px);
+}
+
+body.tv-fullscreen .wheel-wrapper {
+  height: 100%;
+  max-height: calc(100vh - 102px);
+}
+
+body.tv-fullscreen #wheel-canvas {
+  max-height: calc(100vh - 110px);
+  max-width: min(62vw, calc(100vh - 110px));
+}
+
+body.tv-fullscreen .wheel-pointer {
+  font-size: clamp(2rem, 4.2vh, 3.2rem);
+}
+
+body.tv-fullscreen .claw-machine-frame {
+  flex: 1;
+  max-width: min(68vw, calc((100vh - 76px) * 1.65));
+}
+
+body.tv-fullscreen .claw-marquee {
+  padding: clamp(4px, 1vh, 8px);
+  font-size: clamp(0.95rem, 2.2vh, 1.3rem);
+}
+
+body.tv-fullscreen .wheel-stage .stage-controls,
+body.tv-fullscreen .claw-stage .stage-controls {
+  width: clamp(220px, 28vw, 360px);
+  flex-shrink: 0;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 18px;
+  background: rgba(15, 6, 38, 0.55);
+  border: 1px solid rgba(255, 213, 0, 0.25);
+}
+
+body.tv-fullscreen .wheel-stage .btn-hero,
+body.tv-fullscreen .claw-stage .btn-hero {
+  width: 100%;
+  font-size: clamp(1.05rem, 2.8vh, 1.55rem);
+  padding: clamp(12px, 2.2vh, 20px) clamp(16px, 2.2vw, 30px);
+}
+
+body.tv-fullscreen .stage-hint {
+  font-size: clamp(0.95rem, 2.2vh, 1.3rem);
+}
+
+/* Cards Mode in TV Fullscreen */
+body.tv-fullscreen .cards-grid {
+  max-height: none;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 14px;
+}
+
+body.tv-fullscreen .flip-card {
+  height: clamp(96px, 18vh, 140px);
+}
+
+body.tv-fullscreen .flip-card-front .card-num {
+  font-size: clamp(1.8rem, 4vh, 2.6rem);
+}
+
+body.tv-fullscreen .flip-card-back {
+  font-size: clamp(1.05rem, 2.4vh, 1.35rem);
+}
+
+/* Race Mode in TV Fullscreen */
+body.tv-fullscreen .race-viewport {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+body.tv-fullscreen .race-canvas-wrap {
+  max-height: none;
+  flex: 1;
+  height: 100%;
+}
+
+body.tv-fullscreen .leader-bar {
+  font-size: clamp(0.95rem, 2.2vh, 1.25rem);
+}
+
+/* Camera AI Mode in TV Fullscreen */
+body.tv-fullscreen .camera-status {
+  font-size: clamp(0.9rem, 2vh, 1.15rem);
+  padding: 6px 12px;
+}
+
+body.tv-fullscreen .camera-viewport {
+  flex: 1;
+  min-height: 0;
+  width: auto;
+  max-width: min(94vw, calc((100vh - 148px) * 1.78));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.tv-fullscreen #camera-canvas {
+  max-height: calc(100vh - 154px);
+  width: auto;
+  max-width: 100%;
+}
+
+/* Winner Modal in TV Fullscreen */
+body.tv-fullscreen .winner-card {
+  max-width: min(760px, 90vw);
+  padding: clamp(20px, 4vh, 38px) clamp(20px, 4vw, 36px);
+}
+
+body.tv-fullscreen .winner-subtitle {
+  font-size: clamp(1.1rem, 2.8vh, 1.6rem);
+}
+
+body.tv-fullscreen .winner-badge {
+  font-size: clamp(1.6rem, 5.2vh, 3rem);
+  padding: clamp(10px, 2vh, 18px) 24px;
+}
+
+body.tv-fullscreen .winner-snapshot-wrap img {
+  max-height: 40vh;
+}
+
+@media (max-width: 960px) {
+  .app-shell {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    width: 100%;
+  -back {
   transform: rotateY(180deg);
   background: linear-gradient(145deg, #fff8d6, #ffd500);
   color: #1c0b38;
