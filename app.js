@@ -17,8 +17,8 @@ const STORAGE_KEYS = {
 };
 
 const WHEEL_COLORS = [
-  "#FF2E93", "#FFD500", "#00E5FF", "#8C30F5",
-  "#00E676", "#FF6B00", "#3B82F6", "#F43F5E"
+  "#7B73F2", "#FF8A5B", "#38BDF8", "#2CC884",
+  "#FF6B8B", "#FBBF24", "#A78BFA", "#2DD4BF"
 ];
 
 const PLUSH_ICONS = ["🧸", "🐰", "🐼", "🐱", "🐶", "🦊", "🐸", "🐵", "🦄", "🐥", "🐙", "🦁"];
@@ -377,7 +377,7 @@ function renderSidebarStats() {
 
   dom["picked-chips"].innerHTML = "";
   if (pickedList.length === 0) {
-    dom["picked-chips"].innerHTML = `<span style="color:#8f85b8;font-size:0.82rem;">ยังไม่มีรายชื่อที่ถูกสุ่ม</span>`;
+    dom["picked-chips"].innerHTML = `<span style="color:#8d94b2;font-size:0.82rem;">ยังไม่มีรายชื่อที่ถูกสุ่ม</span>`;
   } else {
     pickedList.forEach((name) => {
       const span = document.createElement("span");
@@ -500,13 +500,13 @@ function drawWheel(highlightName = null, poolOverride = null) {
 
   ctx.clearRect(0, 0, w, h);
 
-  // ขอบเวทีเกมโชว์ + หลอดไฟรอบวงล้อ
+  // ขอบวงล้อสไตล์พาสเทลโมเดิร์น + จุดไข่มุก
   ctx.beginPath();
   ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
   const rimGrad = ctx.createLinearGradient(0, 0, w, h);
-  rimGrad.addColorStop(0, "#ffd500");
-  rimGrad.addColorStop(0.5, "#ff2e93");
-  rimGrad.addColorStop(1, "#00e5ff");
+  rimGrad.addColorStop(0, "#635ee8");
+  rimGrad.addColorStop(0.55, "#9688f7");
+  rimGrad.addColorStop(1, "#ff8e6b");
   ctx.fillStyle = rimGrad;
   ctx.fill();
 
@@ -516,8 +516,8 @@ function drawWheel(highlightName = null, poolOverride = null) {
     const bx = cx + Math.cos(angle) * (outerR - 9);
     const by = cy + Math.sin(angle) * (outerR - 9);
     ctx.beginPath();
-    ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = i % 2 === 0 ? "#ffffff" : "#fff176";
+    ctx.arc(bx, by, 4, 0, Math.PI * 2);
+    ctx.fillStyle = i % 2 === 0 ? "rgba(255, 255, 255, 0.95)" : "rgba(255, 241, 224, 0.72)";
     ctx.fill();
   }
 
@@ -525,9 +525,9 @@ function drawWheel(highlightName = null, poolOverride = null) {
   if (pool.length === 0) {
     ctx.beginPath();
     ctx.arc(cx, cy, wheelR, 0, Math.PI * 2);
-    ctx.fillStyle = "#2b1664";
+    ctx.fillStyle = "#f2f1fc";
     ctx.fill();
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = "#5f5ce6";
     ctx.font = "700 24px Kanit";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -549,8 +549,8 @@ function drawWheel(highlightName = null, poolOverride = null) {
     const baseColor = WHEEL_COLORS[i % WHEEL_COLORS.length];
     ctx.fillStyle = highlightName && slice.name === highlightName ? "#ffffff" : baseColor;
     ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "rgba(19, 7, 46, 0.7)";
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.88)";
     ctx.stroke();
 
     // ข้อความชื่อนักเรียน (ปรับขนาดตัวอักษรให้เหมาะกับความกว้างแต่ละช่อง)
@@ -564,8 +564,8 @@ function drawWheel(highlightName = null, poolOverride = null) {
       ? Math.max(10, Math.min(22, Math.floor(slice.angle * wheelR * 0.28)))
       : Math.max(11, Math.min(22, Math.floor(290 / pool.length)));
     ctx.font = `700 ${fontSize}px Kanit`;
-    const isLightBg = baseColor === "#FFD500" || baseColor === "#00E5FF" || baseColor === "#00E676" || (highlightName && slice.name === highlightName);
-    ctx.fillStyle = isLightBg ? "#180833" : "#ffffff";
+    const isLightBg = baseColor === "#FBBF24" || baseColor === "#2DD4BF" || (highlightName && slice.name === highlightName);
+    ctx.fillStyle = isLightBg ? "#1f243d" : "#ffffff";
 
     const label = slice.name.length > 15 ? slice.name.slice(0, 14) + "…" : slice.name;
     ctx.fillText(label, wheelR - 14, 0);
@@ -575,14 +575,14 @@ function drawWheel(highlightName = null, poolOverride = null) {
   // ดุมกลางวงล้อ
   ctx.beginPath();
   ctx.arc(cx, cy, 34, 0, Math.PI * 2);
-  ctx.fillStyle = "#180833";
+  ctx.fillStyle = "#ffffff";
   ctx.fill();
   ctx.lineWidth = 5;
-  ctx.strokeStyle = "#ffd500";
+  ctx.strokeStyle = "#635ee8";
   ctx.stroke();
 
-  ctx.fillStyle = "#ffd500";
-  ctx.font = "800 18px Kanit";
+  ctx.fillStyle = "#5f5ce6";
+  ctx.font = "800 17px Plus Jakarta Sans, Kanit";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("SPIN", cx, cy + 1);
@@ -716,7 +716,7 @@ function buildCardsGrid(shouldShuffle = false) {
   const grid = dom["cards-grid"];
   grid.innerHTML = "";
   if (!cls || cls.students.length === 0) {
-    grid.innerHTML = `<div style="color:#c8bef0;">ยังไม่มีรายชื่อนักเรียนในห้องนี้</div>`;
+    grid.innerHTML = `<div style="color:#8d94b2;">ยังไม่มีรายชื่อนักเรียนในห้องนี้</div>`;
     return;
   }
 
@@ -861,16 +861,16 @@ function drawClawCanvas() {
 
   ctx.clearRect(0, 0, w, h);
 
-  // พื้นหลังกระจกในตู้
+  // พื้นหลังกระจกในตู้สไตล์พาสเทลสว่าง
   const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-  bgGrad.addColorStop(0, "#1d0c4a");
-  bgGrad.addColorStop(0.65, "#2f1570");
-  bgGrad.addColorStop(1, "#180a3d");
+  bgGrad.addColorStop(0, "#ecebff");
+  bgGrad.addColorStop(0.6, "#f7f6ff");
+  bgGrad.addColorStop(1, "#fff1ea");
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, w, h);
 
-  // ลายไฟส่องหลังตู้
-  ctx.strokeStyle = "rgba(255,255,255,0.06)";
+  // ลายกระจกด้านหลังตู้
+  ctx.strokeStyle = "rgba(123, 115, 242, 0.08)";
   ctx.lineWidth = 2;
   for (let x = 60; x < w; x += 70) {
     ctx.beginPath();
@@ -880,37 +880,37 @@ function drawClawCanvas() {
   }
 
   // ช่องปล่อยตุ๊กตา (Prize Chute) ด้านซ้าย
-  ctx.fillStyle = "rgba(0, 229, 255, 0.14)";
+  ctx.fillStyle = "rgba(56, 189, 248, 0.14)";
   ctx.fillRect(16, 265, 134, 215);
-  ctx.strokeStyle = "#00e5ff";
+  ctx.strokeStyle = "#38bdf8";
   ctx.lineWidth = 3;
   ctx.strokeRect(16, 265, 134, 215);
 
-  ctx.fillStyle = "#00e5ff";
-  ctx.font = "800 16px Kanit";
+  ctx.fillStyle = "#0284c7";
+  ctx.font = "700 16px Kanit";
   ctx.textAlign = "center";
   ctx.fillText("ช่องรับรางวัล", 83, 294);
   ctx.fillText("⬇", 83, 318);
 
   // พื้นวางตุ๊กตา
-  ctx.fillStyle = "#3c1c87";
+  ctx.fillStyle = "#e4e1fd";
   ctx.fillRect(154, 444, w - 164, 36);
-  ctx.strokeStyle = "#ffd500";
+  ctx.strokeStyle = "#7b73f2";
   ctx.lineWidth = 3;
   ctx.strokeRect(154, 444, w - 164, 36);
 
-  // รางเหล็กด้านบน
-  ctx.fillStyle = "#ffd500";
+  // รางด้านบน
+  ctx.fillStyle = "#7b73f2";
   ctx.fillRect(20, 22, w - 40, 12);
 
   // สายเคเบิล & ตัวแขวนขาคีบ
   const cx = state.clawX;
   const cy = state.clawY;
 
-  ctx.fillStyle = "#ff2e93";
+  ctx.fillStyle = "#ff8254";
   ctx.fillRect(cx - 24, 14, 48, 26);
 
-  ctx.strokeStyle = "#e2e8f0";
+  ctx.strokeStyle = "#94a3b8";
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.moveTo(cx, 40);
@@ -928,12 +928,12 @@ function drawClawCanvas() {
   ctx.save();
   ctx.translate(cx, cy);
 
-  ctx.fillStyle = "#ffd500";
+  ctx.fillStyle = "#5f5ce6";
   ctx.beginPath();
   ctx.arc(0, 0, 12, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = "#e2e8f0";
+  ctx.strokeStyle = "#64748b";
   ctx.lineWidth = 6;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -976,14 +976,14 @@ function drawPlushDoll(ctx, doll) {
 
   // ป้ายชื่อใต้ตุ๊กตา
   const label = doll.name.length > 9 ? doll.name.slice(0, 8) + "…" : doll.name;
-  ctx.fillStyle = "rgba(15, 6, 38, 0.9)";
-  roundRect(ctx, -40, 22, 80, 20, 8);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+  roundRect(ctx, -42, 22, 84, 21, 9);
   ctx.fill();
-  ctx.strokeStyle = "#ffd500";
+  ctx.strokeStyle = "#c7c4f7";
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = "#1f243d";
   ctx.font = "600 12px Kanit";
   ctx.fillText(label, 0, 33);
 
@@ -1506,16 +1506,16 @@ function drawCameraFrame(ctx, video, width, height, scanningIdx = -1) {
     const isScanning = idx === scanningIdx;
 
     ctx.lineWidth = isLocked ? 6 : isScanning ? 5 : 3;
-    ctx.strokeStyle = isLocked ? "#ffd500" : isScanning ? "#ff2e93" : "#00e5ff";
+    ctx.strokeStyle = isLocked ? "#fbbf24" : isScanning ? "#ff6b8b" : "#38bdf8";
     ctx.strokeRect(bx, by, box.w, box.h);
 
     const tag = isLocked ? `★ ผู้โชคดี #${idx + 1}` : `คนที่ ${idx + 1}`;
     ctx.font = "700 16px Kanit";
     const tw = ctx.measureText(tag).width + 16;
-    ctx.fillStyle = isLocked ? "#ffd500" : isScanning ? "#ff2e93" : "rgba(0, 229, 255, 0.9)";
+    ctx.fillStyle = isLocked ? "#fbbf24" : isScanning ? "#ff6b8b" : "rgba(56, 189, 248, 0.92)";
     ctx.fillRect(bx, Math.max(0, by - 28), tw, 26);
 
-    ctx.fillStyle = isScanning ? "#ffffff" : "#120726";
+    ctx.fillStyle = isScanning ? "#ffffff" : "#1f243d";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(tag, bx + 8, Math.max(13, by - 15));
