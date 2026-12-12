@@ -815,36 +815,124 @@ async function handleAutoFlipCards() {
 
 /* ============================================================================
    7. โหมด 3: ตู้คีบตุ๊กตา (CLAW MACHINE)
+   - แสดงนักเรียนคงเหลือทุกคนรวมในเฟรมเดียวแบบกองตุ๊กตาซ้อนกันเป็นธรรมชาติ ไม่แบ่งช่องและไม่ทับกันสนิท
    ============================================================================ */
 function initClawScene(forcedWinners = []) {
   const pool = getEligiblePool();
-  const maxVisible = 14;
-  let displayNames = pickRandomUnique(pool, Math.min(pool.length, maxVisible));
+  const displayNames = [...pool];
 
-  // ให้แน่ใจว่าผู้ชนะที่จะคีบอยู่ในตู้เสมอ
-  forcedWinners.forEach((w, idx) => {
-    if (!displayNames.includes(w) && displayNames.length > 0) {
-      displayNames[idx % displayNames.length] = w;
+  // กรณีมีรายชื่อผู้ชนะระบุมา ให้แน่ใจว่าอยู่ในกองตุ๊กตาเสมอ
+  forcedWinners.forEach((w) => {
+    if (!displayNames.includes(w)) {
+      displayNames.push(w);
     }
   });
 
-  const startX = 195;
-  const endX = 760;
-  state.clawDolls = displayNames.map((name, i) => {
-    const row = i % 2;
-    const col = Math.floor(i / 2);
-    const cols = Math.max(1, Math.ceil(displayNames.length / 2));
-    const stepX = cols > 1 ? (endX - startX) / (cols - 1) : 0;
-    return {
-      name,
-      icon: PLUSH_ICONS[i % PLUSH_ICONS.length],
-      color: WHEEL_COLORS[i % WHEEL_COLORS.length],
-      x: cols > 1 ? startX + col * stepX + (row === 1 ? 18 : -10) : 480,
-      y: row === 0 ? 412 : 360,
+  const canvas = dom["claw-canvas"];
+  const w = canvas.width;
+  const n = displayNames.length;
+
+  const pitLeft = 188;
+  const pitRight = w - 42;
+  const floorY = 438;
+  const pileTopLimit = 165;
+
+  // ปรับขนาดตุ๊กตาตามจำนวนนักเรียนให้พอดีเฟรมเดียวไม่ต้องเลื่อน
+  let radius = 29;
+  if (n > 36) radius = 19;
+  else if (n > 24) radius = 22;
+  else if (n > 12) radius = 25;
+
+  const pitBottom = floorY - radius - 10;
+  const pitW = pitRight - pitLeft;
+
+  if (n === 0) {
+    state.clawDolls = [];
+  } else if (n === 1) {
+    state.clawDolls = [{
+      name: displayNames[0],
+      icon: PLUSH_ICONS[0],
+      color: WHEEL_COLORS[0],
+      x: (pitLeft + pitRight) / 2,
+      y: pitBottom,
+      r: radius,
       grabbed: false,
       dropped: false
-    };
-  });
+    }];
+  } else {
+    // สลับลำดับการจัดวางแบบอิสระเป็นกองตุ๊กตาซ้อนชั้นจากพื้นขึ้นไป
+    const shuffledIndices = displayNames.map((_, i) => i);
+    for (let i = shuffledIndices.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffledIndices[i], shuffledIndices[j]] = [shuffledIndices[j], shuffledIndices[i]];
+    }
+
+    const targetRows = n <= 6 ? 1 : Math.min(6, Math.max(2, Math.ceil(n / 8.5)));
+    const perRow = Math.ceil(n / targetRows);
+    const rowH = Math.min(
+      radius * 2.05,
+      Math.max(24, (pitBottom - pileTopLimit) / Math.max(1, targetRows - 1))
+    );
+
+    const dolls = shuffledIndices.map((origIdx, slotIdx) => {
+      const row = Math.floor(slotIdx / perRow);
+      const col = slotIdx % perRow;
+      const inRow = Math.min(perRow, n - row * perRow);
+      const tx = inRow === 1 ? 0.5 : col / (inRow - 1);
+      const inset = Math.min(pitW * 0.14, row * radius * 0.25);
+      const rowLeft = pitLeft + inset;
+      const rowRight = pitRight - inset;
+
+      let x = rowLeft + tx * Math.max(1, rowRight - rowLeft);
+      x += ((row % 2) * 2 - 1) * (radius * 0.35) + (Math.random() - 0.5) * (radius * 0.85);
+      let y = pitBottom - row * rowH + (Math.random() - 0.5) * (rowH * 0.38);
+
+      return {
+        name: displayNames[origIdx],
+        icon: PLUSH_ICONS[origIdx % PLUSH_ICONS.length],
+        color: WHEEL_COLORS[origIdx % WHEEL_COLORS.length],
+        x: Math.max(pitLeft, Math.min(pitRight, x)),
+        y: Math.max(pileTopLimit, Math.min(pitBottom, y)),
+        r: radius,
+        grabbed: false,
+        dropped: false
+      };
+    });
+
+    // จัดระยะห่างแบบผ่อนคลาย: ยอมให้ขอบซ้อนกันได้เล็กน้อยเหมือนกองตุ๊กตาจริง แต่ไม่ทับกันสนิท
+    const minDist = radius * (n <= 24 ? 1.72 : 1.56);
+    for (let iter = 0; iter < 45; iter++) {
+      for (let i = 0; i < dolls.length; i++) {
+        for (let j = i + 1; j < dolls.length; j++) {
+          let dx = dolls[j].x - dolls[i].x;
+          let dy = dolls[j].y - dolls[i].y;
+          let dist = Math.hypot(dx, dy);
+          if (dist < 0.001) {
+            dx = 1;
+            dy = 0.5;
+            dist = Math.hypot(dx, dy);
+          }
+          if (dist < minDist) {
+            const push = (minDist - dist) * 0.5;
+            const nx = dx / dist;
+            const ny = dy / dist;
+            dolls[i].x -= nx * push;
+            dolls[i].y -= ny * push;
+            dolls[j].x += nx * push;
+            dolls[j].y += ny * push;
+          }
+        }
+      }
+      for (let i = 0; i < dolls.length; i++) {
+        dolls[i].x = Math.max(pitLeft, Math.min(pitRight, dolls[i].x));
+        dolls[i].y = Math.max(pileTopLimit, Math.min(pitBottom, dolls[i].y));
+      }
+    }
+
+    // เรียงจากบนลงล่างเพื่อให้ตุ๊กตาด้านหน้าวางซ้อนหน้าตุ๊กตาด้านหลังอย่างเป็นธรรมชาติ
+    dolls.sort((a, b) => a.y - b.y);
+    state.clawDolls = dolls;
+  }
 
   state.clawX = 410;
   state.clawY = 74;
@@ -861,23 +949,32 @@ function drawClawCanvas() {
 
   ctx.clearRect(0, 0, w, h);
 
-  // พื้นหลังกระจกในตู้สไตล์พาสเทลสว่าง
+  // พื้นหลังกระจกโล่งสไตล์พาสเทลสว่าง (ไม่แบ่งเส้นช่อง)
   const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
   bgGrad.addColorStop(0, "#ecebff");
-  bgGrad.addColorStop(0.6, "#f7f6ff");
+  bgGrad.addColorStop(0.62, "#f7f6ff");
   bgGrad.addColorStop(1, "#fff1ea");
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, w, h);
 
-  // ลายกระจกด้านหลังตู้
-  ctx.strokeStyle = "rgba(123, 115, 242, 0.08)";
-  ctx.lineWidth = 2;
-  for (let x = 60; x < w; x += 70) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, h);
-    ctx.stroke();
-  }
+  // แสงสะท้อนกระจกเฉียงอ่อนๆ ให้ความรู้สึกตู้กระจกใส
+  ctx.save();
+  ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+  ctx.beginPath();
+  ctx.moveTo(220, 0);
+  ctx.lineTo(295, 0);
+  ctx.lineTo(205, h);
+  ctx.lineTo(130, h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(570, 0);
+  ctx.lineTo(615, 0);
+  ctx.lineTo(525, h);
+  ctx.lineTo(480, h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 
   // ช่องปล่อยตุ๊กตา (Prize Chute) ด้านซ้าย
   ctx.fillStyle = "rgba(56, 189, 248, 0.14)";
@@ -917,11 +1014,19 @@ function drawClawCanvas() {
   ctx.lineTo(cx, cy);
   ctx.stroke();
 
-  // วาดตุ๊กตาทั้งหมด
-  state.clawDolls.forEach((doll) => {
-    if (doll.dropped) return;
-    drawPlushDoll(ctx, doll);
-  });
+  if (state.clawDolls.length === 0) {
+    ctx.fillStyle = "#5f5ce6";
+    ctx.font = "700 22px Kanit";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("ไม่มีรายชื่อคงเหลือในตู้คีบ", (154 + w) / 2, h / 2);
+  } else {
+    // วาดตุ๊กตาที่อยู่ในกองก่อน แล้วค่อยวาดตุ๊กตาที่ถูกคีบอยู่ด้านหน้าสุด
+    const inPile = state.clawDolls.filter((d) => !d.dropped && !d.grabbed);
+    const carried = state.clawDolls.filter((d) => !d.dropped && d.grabbed);
+    inPile.forEach((doll) => drawPlushDoll(ctx, doll));
+    carried.forEach((doll) => drawPlushDoll(ctx, doll));
+  }
 
   // วาดขาคีบ (Left & Right Prongs)
   const spread = 14 + state.clawOpen * 32;
@@ -956,36 +1061,51 @@ function drawClawCanvas() {
 }
 
 function drawPlushDoll(ctx, doll) {
+  const r = doll.r || 28;
+  const iconPx = Math.max(18, Math.round(r * 0.98));
+  const tagFontPx = r <= 20 ? 10 : r <= 24 ? 11 : 12;
+  const tagH = r <= 20 ? 17 : 20;
+  const maxChars = r <= 20 ? 7 : 9;
+
   ctx.save();
   ctx.translate(doll.x, doll.y);
 
+  // เงาอ่อนใต้ตุ๊กตาให้เห็นมิติซ้อนทับชัดเจน
+  ctx.beginPath();
+  ctx.arc(0, 3, r, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(45, 42, 118, 0.14)";
+  ctx.fill();
+
   // แคปซูล/กรอบสีสด
   ctx.beginPath();
-  ctx.arc(0, 0, 31, 0, Math.PI * 2);
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.fillStyle = doll.color;
   ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = doll.grabbed ? 3.5 : 2.5;
+  ctx.strokeStyle = doll.grabbed ? "#fbbf24" : "#ffffff";
   ctx.stroke();
 
   // ไอคอนตุ๊กตา
-  ctx.font = "30px sans-serif";
+  ctx.font = `${iconPx}px sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(doll.icon, 0, -2);
+  ctx.fillText(doll.icon, 0, -1);
 
   // ป้ายชื่อใต้ตุ๊กตา
-  const label = doll.name.length > 9 ? doll.name.slice(0, 8) + "…" : doll.name;
-  ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
-  roundRect(ctx, -42, 22, 84, 21, 9);
+  const label = doll.name.length > maxChars ? doll.name.slice(0, maxChars - 1) + "…" : doll.name;
+  ctx.font = `600 ${tagFontPx}px Kanit`;
+  const tagW = Math.max(r * 2.1, Math.min(86, ctx.measureText(label).width + 12));
+  const tagY = r - Math.round(tagH * 0.42);
+
+  ctx.fillStyle = doll.grabbed ? "#fff7d6" : "rgba(255, 255, 255, 0.96)";
+  roundRect(ctx, -tagW / 2, tagY, tagW, tagH, 8);
   ctx.fill();
-  ctx.strokeStyle = "#c7c4f7";
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = doll.grabbed ? "#f59e0b" : "#c7c4f7";
+  ctx.lineWidth = 1.4;
   ctx.stroke();
 
   ctx.fillStyle = "#1f243d";
-  ctx.font = "600 12px Kanit";
-  ctx.fillText(label, 0, 33);
+  ctx.fillText(label, 0, tagY + tagH / 2 + 0.5);
 
   ctx.restore();
 }
@@ -1027,13 +1147,22 @@ async function handleStartClaw() {
   dom["btn-start-claw"].disabled = true;
 
   const winners = pickRandomUnique(check.pool, check.actualCount);
-  initClawScene(winners);
+
+  // คงตำแหน่งกองตุ๊กตาเดิมที่แสดงอยู่ หากยังตรงกับรายชื่อคงเหลือทั้งหมด (ไม่ต้องสลับกองใหม่ทุกครั้ง)
+  const activeDolls = state.clawDolls.filter((d) => !d.dropped);
+  const needsRebuild =
+    activeDolls.length !== check.pool.length ||
+    !check.pool.every((name) => activeDolls.some((d) => d.name === name));
+  if (needsRebuild) {
+    initClawScene(winners);
+  }
 
   SoundFX.coin();
   dom["claw-status"].textContent = "🪙 หยอดเหรียญแล้ว! ขาคีบกำลังเล็งเป้าหมาย...";
 
-  const targetDolls = state.clawDolls.filter((d) => winners.includes(d.name));
+  const targetDolls = state.clawDolls.filter((d) => !d.dropped && winners.includes(d.name));
   const primaryDoll = targetDolls[0] || state.clawDolls[0];
+  const grabOffsetY = (primaryDoll.r || 28) + 14;
 
   // 1. เลื่อนสแกนไปมาสร้างความลุ้น
   await animateClawTo(240, 74, 0.85, 550);
@@ -1045,27 +1174,27 @@ async function handleStartClaw() {
 
   // 2. ปล่อยขาคีบลงไปที่ตุ๊กตา
   dom["claw-status"].textContent = "⬇️ กำลังหย่อนขาคีบลงไปจับตุ๊กตา!";
-  await animateClawTo(primaryDoll.x, primaryDoll.y - 42, 1.0, 800);
+  await animateClawTo(primaryDoll.x, Math.max(82, primaryDoll.y - grabOffsetY), 1.0, 800);
 
   // 3. หนีบตุ๊กตา (ถ้าสุ่มหลายคน รวบตุ๊กตาเป้าหมายขึ้นมาพร้อมกัน)
   SoundFX.clawGrab();
   dom["claw-status"].textContent = "✊ หนีบติดแล้ว! กำลังยกขึ้น...";
   targetDolls.forEach((d) => { d.grabbed = true; });
 
-  await animateClawTo(primaryDoll.x, primaryDoll.y - 42, 0.2, 320, () => {
+  await animateClawTo(primaryDoll.x, Math.max(82, primaryDoll.y - grabOffsetY), 0.2, 320, () => {
     targetDolls.forEach((d, idx) => {
-      const offset = (idx - (targetDolls.length - 1) / 2) * 26;
+      const offset = (idx - (targetDolls.length - 1) / 2) * Math.min(26, (d.r || 24) * 1.05);
       d.x = state.clawX + offset;
-      d.y = state.clawY + 42;
+      d.y = state.clawY + grabOffsetY;
     });
   });
 
   // 4. ยกขึ้นด้านบน
   await animateClawTo(primaryDoll.x, 82, 0.2, 800, () => {
     targetDolls.forEach((d, idx) => {
-      const offset = (idx - (targetDolls.length - 1) / 2) * 24;
+      const offset = (idx - (targetDolls.length - 1) / 2) * Math.min(24, (d.r || 24));
       d.x = state.clawX + offset;
-      d.y = state.clawY + 42;
+      d.y = state.clawY + grabOffsetY;
     });
   });
 
@@ -1075,13 +1204,13 @@ async function handleStartClaw() {
     targetDolls.forEach((d, idx) => {
       const offset = (idx - (targetDolls.length - 1) / 2) * 18;
       d.x = state.clawX + offset;
-      d.y = state.clawY + 42;
+      d.y = state.clawY + grabOffsetY;
     });
   });
 
   // 6. ปล่อยลงช่องรับรางวัล
   await animateClawTo(83, 82, 0.95, 220);
-  const startDropY = state.clawY + 42;
+  const startDropY = state.clawY + grabOffsetY;
   await animateClawTo(83, 82, 0.95, 450, (t) => {
     targetDolls.forEach((d) => {
       d.y = startDropY + t * 340;
@@ -1101,13 +1230,15 @@ async function handleStartClaw() {
 
 /* ============================================================================
    8. โหมด 4: แข่งขันเข้าเส้นชัย (4 ธีม: เป็ด, รถแข่ง, ม้าแข่ง, จรวดอวกาศ)
+   - สนามเปิดแบบอิสระไม่แบ่งลู่ทาง ทุกคนอยู่ในเฟรมเดียวพอดีจอ ไม่ต้องเลื่อน
+   - ซ้อนกันได้บางส่วนเวลาเบียดแซง แต่กระจายระยะไม่ทับกันสนิท
    ============================================================================ */
 const RACE_THEMES = {
   duck: {
     icon: "🦆",
-    bg1: "#0284c7",
+    bg1: "#0ea5e9",
     bg2: "#0369a1",
-    laneAlt: "rgba(255,255,255,0.08)",
+    borderColor: "#34d399",
     trail: "〰️",
     flipIcon: true
   },
@@ -1115,23 +1246,23 @@ const RACE_THEMES = {
     icon: "🏎️",
     bg1: "#334155",
     bg2: "#1e293b",
-    laneAlt: "rgba(255,255,255,0.06)",
+    borderColor: "#ef4444",
     trail: "💨",
     flipIcon: true
   },
   horse: {
     icon: "🐎",
-    bg1: "#15803d",
+    bg1: "#16a34a",
     bg2: "#166534",
-    laneAlt: "rgba(255,255,255,0.07)",
+    borderColor: "#fef3c7",
     trail: "💨",
     flipIcon: true
   },
   rocket: {
     icon: "🚀",
-    bg1: "#0f172a",
-    bg2: "#1e1b4b",
-    laneAlt: "rgba(125,211,252,0.06)",
+    bg1: "#1e1b4b",
+    bg2: "#0f172a",
+    borderColor: "#818cf8",
     trail: "🔥",
     flipIcon: false
   }
@@ -1139,21 +1270,51 @@ const RACE_THEMES = {
 
 function initRaceScene() {
   const pool = getEligiblePool();
-  const laneH = 48;
   const canvas = dom["race-canvas"];
-  canvas.width = 920;
-  canvas.height = Math.max(420, pool.length * laneH + 40);
+  // ล็อกสัดส่วนเฟรมเดียวคงที่ (2:1) เพื่อให้เห็นผู้เข้าแข่งขันทุกคนพร้อมกันโดยไม่ต้องเลื่อน
+  canvas.width = 960;
+  canvas.height = 480;
 
-  state.racers = pool.map((name, idx) => ({
-    name,
-    lane: idx,
-    x: 68,
-    speed: 1.5,
-    bobOffset: Math.random() * Math.PI * 2,
-    finished: false,
-    finishRank: null,
-    color: WHEEL_COLORS[idx % WHEEL_COLORS.length]
-  }));
+  const n = pool.length;
+  const padTop = 36;
+  const padBottom = canvas.height - 36;
+  const span = padBottom - padTop;
+
+  // กระจายตำแหน่งแนวตั้งทั่วทั้งสนามแบบสุ่มลำดับ โดยคงระยะห่างไม่ให้ทับกันสนิท
+  const slots = pool.map((_, i) => i);
+  for (let i = slots.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [slots[i], slots[j]] = [slots[j], slots[i]];
+  }
+  const step = n <= 1 ? 0 : span / (n - 1);
+  const maxJitter = Math.min(5, step * 0.18);
+  const swayAmp = Math.min(7, Math.max(2, 110 / Math.max(1, n)));
+
+  state.racers = pool.map((name, idx) => {
+    const slot = slots[idx];
+    const baseY =
+      n === 1
+        ? canvas.height / 2
+        : Math.max(
+            padTop,
+            Math.min(padBottom, padTop + slot * step + (Math.random() - 0.5) * 2 * maxJitter)
+          );
+    return {
+      name,
+      x: 112,
+      baseY,
+      y: baseY,
+      speed: 1.5,
+      bobOffset: Math.random() * Math.PI * 2,
+      swayAmp,
+      swaySpeed: 0.0022 + Math.random() * 0.0022,
+      swayPhase: Math.random() * Math.PI * 2,
+      tagStagger: n > 14 ? (slot % 2 === 0 ? 0 : 12) : 0,
+      finished: false,
+      finishRank: null,
+      color: WHEEL_COLORS[idx % WHEEL_COLORS.length]
+    };
+  });
 
   dom["race-leader-bar"].textContent = `ผู้เข้าแข่งขัน: ${pool.length} คน — พร้อมปล่อยตัว!`;
   drawRaceCanvas(0);
@@ -1165,126 +1326,183 @@ function drawRaceCanvas(timeMs) {
   const w = canvas.width;
   const h = canvas.height;
   const theme = RACE_THEMES[state.raceTheme] || RACE_THEMES.duck;
-  const finishX = w - 92;
+  const finishX = w - 80;
+  const startLineX = 128;
 
-  // พื้นหลังสนาม
-  const bg = ctx.createLinearGradient(0, 0, w, 0);
+  // พื้นหลังสนามเปิดกว้าง (ไม่แบ่งลู่ทาง)
+  const bg = ctx.createLinearGradient(0, 0, w, h);
   bg.addColorStop(0, theme.bg1);
   bg.addColorStop(1, theme.bg2);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  // ดาวสำหรับธีมอวกาศ หรือคลื่นสำหรับเป็ด
-  if (state.raceTheme === "rocket") {
-    ctx.fillStyle = "rgba(255,255,255,0.65)";
-    for (let i = 0; i < 45; i++) {
-      const sx = ((i * 173) + Math.floor(timeMs * 0.03)) % w;
-      const sy = (i * 97) % h;
-      ctx.fillRect(w - sx, sy, 2.5, 2.5);
-    }
-  } else if (state.raceTheme === "duck") {
-    ctx.strokeStyle = "rgba(255,255,255,0.18)";
+  // ขอบสนามบน-ล่างและบรรยากาศเฉพาะแต่ละธีม
+  if (state.raceTheme === "duck") {
+    // ริมตลิ่งหญ้าอ่อนด้านบนและล่าง
+    ctx.fillStyle = "rgba(52, 211, 153, 0.35)";
+    ctx.fillRect(0, 0, w, 14);
+    ctx.fillRect(0, h - 14, w, 14);
+    // ระลอกคลื่นน้ำไหลทั่วสนาม
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
     ctx.lineWidth = 2;
-    for (let i = 0; i < 20; i++) {
-      const wx = (i * 95 + (timeMs * 0.04)) % w;
-      const wy = (i * 53) % h;
+    for (let i = 0; i < 28; i++) {
+      const wx = ((i * 107) + (timeMs * 0.045)) % w;
+      const wy = 24 + ((i * 61) % (h - 48));
       ctx.beginPath();
       ctx.arc(wx, wy, 10, 0, Math.PI);
       ctx.stroke();
     }
+  } else if (state.raceTheme === "car") {
+    // ขอบเคิร์บแดง-ขาวสนามแข่งบน-ล่าง
+    const curbW = 28;
+    for (let x = 0; x < w; x += curbW) {
+      const isRed = Math.floor(x / curbW) % 2 === 0;
+      ctx.fillStyle = isRed ? "#ef4444" : "#f8fafc";
+      ctx.fillRect(x, 0, curbW, 12);
+      ctx.fillRect(x, h - 12, curbW, 12);
+    }
+    // เส้นประกลางถนนเพียงเส้นเดียวให้ความรู้สึกความเร็ว (ไม่ใช่ลู่รายคน)
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([22, 24]);
+    ctx.beginPath();
+    ctx.moveTo(0, h / 2);
+    ctx.lineTo(w, h / 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (state.raceTheme === "horse") {
+    // แถบแสงหญ้าแนวตั้งอ่อนๆ และรั้วขาวขอบสนามบน-ล่าง
+    ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+    for (let x = 0; x < w; x += 96) {
+      ctx.fillRect(x, 12, 48, h - 24);
+    }
+    ctx.fillStyle = "rgba(254, 243, 199, 0.85)";
+    ctx.fillRect(0, 8, w, 5);
+    ctx.fillRect(0, h - 13, w, 5);
+  } else if (state.raceTheme === "rocket") {
+    // แสงเนบิวลาและดวงดาวลอยในอวกาศ
+    const neb = ctx.createRadialGradient(w * 0.65, h * 0.45, 20, w * 0.65, h * 0.45, 320);
+    neb.addColorStop(0, "rgba(139, 92, 246, 0.28)");
+    neb.addColorStop(1, "rgba(15, 23, 42, 0)");
+    ctx.fillStyle = neb;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+    for (let i = 0; i < 60; i++) {
+      const sx = ((i * 173) + Math.floor(timeMs * 0.04)) % w;
+      const sy = (i * 97) % h;
+      const sz = i % 3 === 0 ? 3 : 2;
+      ctx.fillRect(w - sx, sy, sz, sz);
+    }
   }
 
-  // เส้นแบ่งลู่แข่ง
-  const laneH = state.racers.length > 0 ? Math.max(46, Math.floor((h - 24) / state.racers.length)) : 48;
-  state.racers.forEach((r, idx) => {
-    const yTop = 12 + idx * laneH;
-    if (idx % 2 === 1) {
-      ctx.fillStyle = theme.laneAlt;
-      ctx.fillRect(0, yTop, w, laneH);
-    }
-    ctx.strokeStyle = "rgba(255,255,255,0.22)";
-    ctx.setLineDash(state.raceTheme === "car" ? [14, 12] : [6, 8]);
-    ctx.beginPath();
-    ctx.moveTo(0, yTop + laneH);
-    ctx.lineTo(w, yTop + laneH);
-    ctx.stroke();
-  });
-  ctx.setLineDash([]);
-
   // เส้นปล่อยตัว
-  ctx.strokeStyle = "rgba(255,255,255,0.6)";
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
   ctx.lineWidth = 3;
+  ctx.setLineDash([8, 6]);
   ctx.beginPath();
-  ctx.moveTo(94, 0);
-  ctx.lineTo(94, h);
+  ctx.moveTo(startLineX, 14);
+  ctx.lineTo(startLineX, h - 14);
   ctx.stroke();
+  ctx.setLineDash([]);
 
   // เส้นชัยตารางหมากรุก
   const sq = 12;
-  for (let y = 0; y < h; y += sq) {
+  for (let y = 12; y < h - 12; y += sq) {
     for (let col = 0; col < 2; col++) {
       ctx.fillStyle = ((Math.floor(y / sq) + col) % 2 === 0) ? "#ffffff" : "#111827";
       ctx.fillRect(finishX + col * sq, y, sq, sq);
     }
   }
 
-  if (state.racers.length === 0) {
+  const n = state.racers.length;
+  if (n === 0) {
     ctx.fillStyle = "#fff";
     ctx.font = "700 24px Kanit";
     ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     ctx.fillText("ไม่มีรายชื่อคงเหลือสำหรับแข่งขัน", w / 2, h / 2);
     return;
   }
 
-  // วาดผู้เข้าแข่งขันแต่ละลู่
-  state.racers.forEach((r, idx) => {
-    const yMid = 12 + idx * laneH + laneH / 2;
-    const bob = Math.sin(timeMs * 0.014 + r.bobOffset) * 3;
+  // ปรับขนาดตัวละครและป้ายชื่ออัตโนมัติให้พอดีเฟรมเดียว
+  let iconPx = 32;
+  let fontPx = 14;
+  let tagH = 24;
+  if (n > 35) {
+    iconPx = 20;
+    fontPx = 11;
+    tagH = 18;
+  } else if (n > 20) {
+    iconPx = 23;
+    fontPx = 12;
+    tagH = 20;
+  } else if (n > 10) {
+    iconPx = 27;
+    fontPx = 13;
+    tagH = 22;
+  }
 
-    // ป้ายชื่อหน้าลู่ + ติดตามตัวละคร
-    ctx.fillStyle = r.color;
-    roundRect(ctx, 8, yMid - 13, 30, 26, 8);
-    ctx.fill();
-    ctx.fillStyle = "#14082b";
-    ctx.font = "800 13px Kanit";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(String(idx + 1), 23, yMid);
+  // เรียงวาดจากบนลงล่าง (Painter's algorithm) และให้ผู้เข้าเส้นชัยแสดงเด่นด้านบนสุด
+  const drawOrder = [...state.racers].sort((a, b) => {
+    if (a.finishRank && !b.finishRank) return 1;
+    if (!a.finishRank && b.finishRank) return -1;
+    return a.y - b.y;
+  });
 
-    // เอฟเฟกต์ความเร็ว
-    if (r.x > 80 && !r.finished) {
-      ctx.font = "18px sans-serif";
-      ctx.fillText(theme.trail, r.x - 30, yMid + bob);
+  drawOrder.forEach((r) => {
+    const bob = Math.sin(timeMs * 0.014 + r.bobOffset) * (n > 30 ? 2 : 3);
+    const drawY = r.y + bob;
+
+    // เอฟเฟกต์ความเร็วด้านหลัง
+    if (r.x > 118 && !r.finished) {
+      ctx.font = `${Math.max(13, Math.round(iconPx * 0.58))}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(theme.trail, r.x - iconPx * 0.85, drawY);
     }
 
     // ตัวละคร
     ctx.save();
-    ctx.translate(r.x, yMid + bob);
+    ctx.translate(r.x, drawY);
     if (theme.flipIcon) {
       ctx.scale(-1, 1);
     } else if (state.raceTheme === "rocket") {
       ctx.rotate(Math.PI / 4);
     }
-    ctx.font = "30px sans-serif";
+    ctx.font = `${iconPx}px sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(theme.icon, 0, 0);
     ctx.restore();
 
-    // ป้ายชื่อนักเรียน
-    const label = r.name.length > 14 ? r.name.slice(0, 13) + "…" : r.name;
-    ctx.font = "700 14px Kanit";
-    const textW = ctx.measureText(label).width + 16;
-    const tagX = Math.max(44, r.x - textW - 22);
+    // ป้ายชื่อนักเรียนติดตามตัวละคร (มีแถบสีประจำตัวด้านซ้าย)
+    const maxChars = n > 30 ? 10 : 14;
+    const label = r.name.length > maxChars ? r.name.slice(0, maxChars - 1) + "…" : r.name;
+    ctx.font = `700 ${fontPx}px Kanit`;
+    const textW = ctx.measureText(label).width + 18;
+    const startStagger = r.x <= 125 ? r.tagStagger : 0;
+    const tagX = Math.max(8, r.x - textW - iconPx * 0.65 - startStagger);
+    const tagY = drawY - tagH / 2;
 
-    ctx.fillStyle = r.finishRank ? "#ffd500" : "rgba(15, 7, 36, 0.85)";
-    roundRect(ctx, tagX, yMid - 13, textW, 26, 10);
+    ctx.fillStyle = r.finishRank ? "#fbbf24" : "rgba(18, 22, 42, 0.84)";
+    roundRect(ctx, tagX, tagY, textW, tagH, tagH / 2);
     ctx.fill();
 
-    ctx.fillStyle = r.finishRank ? "#14082b" : "#ffffff";
-    ctx.textAlign = "center";
+    ctx.lineWidth = r.finishRank ? 2 : 1.2;
+    ctx.strokeStyle = r.finishRank ? "#ffffff" : r.color;
+    ctx.stroke();
+
+    // จุดสีประจำตัวบนป้ายชื่อ
+    ctx.beginPath();
+    ctx.arc(tagX + 8, drawY, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = r.finishRank ? "#1f243d" : r.color;
+    ctx.fill();
+
+    ctx.fillStyle = r.finishRank ? "#1f243d" : "#ffffff";
+    ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, tagX + textW / 2, yMid);
+    ctx.fillText(label, tagX + 14, drawY + 0.5);
   });
 }
 
@@ -1307,9 +1525,13 @@ async function handleStartRace() {
   }
   overlay.classList.add("hidden");
 
-  const finishX = dom["race-canvas"].width - 96;
+  const canvas = dom["race-canvas"];
+  const finishX = canvas.width - 84;
+  const padTop = 36;
+  const padBottom = canvas.height - 36;
   const targetWinners = check.actualCount;
   const finishedOrder = [];
+  const minVertGap = Math.max(6, Math.min(18, 320 / Math.max(1, state.racers.length)));
   let lastTick = performance.now();
 
   await new Promise((resolve) => {
@@ -1327,6 +1549,10 @@ async function handleStartRace() {
         r.speed = r.speed * 0.82 + base * 0.18;
         r.x += r.speed * dt;
 
+        // แกว่งตัวแนวตั้งเล็กน้อยอย่างเป็นธรรมชาติในสนามเปิด
+        const targetY = r.baseY + Math.sin(now * r.swaySpeed + r.swayPhase) * r.swayAmp;
+        r.y = Math.max(padTop, Math.min(padBottom, r.y + (targetY - r.y) * 0.15));
+
         if (r.x >= finishX) {
           r.x = finishX;
           r.finished = true;
@@ -1336,6 +1562,23 @@ async function handleStartRace() {
         }
         if (r.x > leader.x) leader = r;
       });
+
+      // ผ่อนแรงผลักแนวตั้งเบาๆ เฉพาะคู่ที่วิ่งขนานใกล้กันมาก เพื่อไม่ให้ทับกันสนิท
+      for (let i = 0; i < state.racers.length; i++) {
+        for (let j = i + 1; j < state.racers.length; j++) {
+          const a = state.racers[i];
+          const b = state.racers[j];
+          if (Math.abs(a.x - b.x) < 28) {
+            const dy = b.y - a.y;
+            if (Math.abs(dy) < minVertGap) {
+              const dir = dy >= 0 ? 1 : -1;
+              const nudge = (minVertGap - Math.abs(dy)) * 0.18;
+              a.y = Math.max(padTop, Math.min(padBottom, a.y - dir * nudge));
+              b.y = Math.max(padTop, Math.min(padBottom, b.y + dir * nudge));
+            }
+          }
+        }
+      }
 
       if (leader) {
         dom["race-leader-bar"].textContent =

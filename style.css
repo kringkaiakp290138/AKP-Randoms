@@ -781,7 +781,7 @@ textarea:focus {
 /* Mode 3: Claw Machine */
 .claw-machine-frame {
   width: 100%;
-  max-width: 860px;
+  max-width: min(860px, calc(56vh * 1.71));
   border: 3px solid #8a80f5;
   border-radius: 26px;
   overflow: hidden;
@@ -823,8 +823,9 @@ textarea:focus {
 .race-viewport {
   position: relative;
   width: 100%;
-  flex: 1;
-  min-height: 430px;
+  max-width: min(960px, calc(60vh * 2));
+  aspect-ratio: 2 / 1;
+  margin: auto 0;
   border-radius: 22px;
   overflow: hidden;
   border: 2px solid #e4e6f5;
@@ -834,13 +835,14 @@ textarea:focus {
 
 .race-canvas-wrap {
   width: 100%;
-  max-height: 62vh;
-  overflow-y: auto;
+  height: 100%;
+  overflow: hidden;
 }
 
 #race-canvas {
   display: block;
   width: 100%;
+  height: 100%;
 }
 
 .countdown-overlay {
@@ -1166,16 +1168,21 @@ body.tv-fullscreen .flip-card-back {
 
 /* Race Mode in TV Fullscreen */
 body.tv-fullscreen .race-viewport {
+  flex: 0 1 auto;
   min-height: 0;
-  flex: 1;
+  width: 100%;
+  max-width: min(96vw, calc((100vh - 108px) * 2));
+  max-height: calc(100vh - 108px);
+  aspect-ratio: 2 / 1;
+  margin: auto;
   display: flex;
   flex-direction: column;
 }
 
 body.tv-fullscreen .race-canvas-wrap {
-  max-height: none;
-  flex: 1;
+  width: 100%;
   height: 100%;
+  overflow: hidden;
 }
 
 body.tv-fullscreen .leader-bar {
