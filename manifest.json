@@ -1,0 +1,38 @@
+{
+  "name": "Random classroom",
+  "short_name": "Random classroom",
+  "description": "ระบบสุ่มนักเรียนในชั้นเรียน วงล้อ เปิดป้าย ตู้คีบตุ๊กตา แข่งขันเข้าเส้นชัย และกล้อง AI",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f4fc",
+  "theme_color": "#5d5ae5",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -138,6 +138,7 @@ const state = {
   drawCount: 1,
   isBusy: false,
   isTvFullscreen: false,
+  deferredInstallPrompt: null,
   db: null,
   isFirebaseOnline: false,
 
@@ -178,7 +179,7 @@ const dom = {};
 
 function cacheDom() {
   const ids = [
-    "btn-toggle-sidebar", "db-status", "db-status-text", "btn-sound", "btn-fullscreen",
+    "btn-toggle-sidebar", "db-status", "db-status-text", "btn-install-app", "btn-sound", "btn-fullscreen",
     "sidebar", "class-select", "btn-add-class", "btn-rename-class", "btn-delete-class",
     "student-textarea", "btn-save-students", "stat-total", "stat-remaining", "stat-picked",
     "toggle-no-repeat", "draw-count", "btn-reset-picked", "picked-chips",
@@ -190,7 +191,8 @@ function cacheDom() {
     "camera-model-select", "btn-cam-start", "btn-cam-switch", "btn-cam-pick", "btn-cam-stop",
     "camera-status", "camera-video", "camera-canvas",
     "winner-modal", "winner-list", "winner-snapshot-wrap", "winner-snapshot", "btn-close-winner",
-    "tv-floating-bar", "btn-tv-mode-toggle", "tv-mode-menu", "btn-tv-exit"
+    "tv-floating-bar", "btn-tv-mode-toggle", "tv-mode-menu", "btn-tv-exit",
+    "install-modal", "install-steps", "btn-close-install"
   ];
   ids.forEach((id) => {
     dom[id] = document.getElementById(id);
@@ -250,6 +252,12 @@ function initStorageAndFirebase() {
   const fbConfig = getFirebaseConfig();
   if (!fbConfig) {
     updateDbStatusUI(false, "โหมดออฟไลน์");
+    renderAll();
+    return;
+  }
+
+  if (typeof firebase === "undefined") {
+    updateDbStatusUI(false, "โหมดออฟไลน์ (ใช้งานข้อมูลในเครื่อง)");
     renderAll();
     return;
   }
@@ -2191,8 +2199,102 @@ function bindEvents() {
 
 }
 
+/* ============================================================================
+   11. ระบบ PWA (ติดตั้งลงหน้าจอหลัก + รองรับการใช้งานออฟไลน์)
+   ============================================================================ */
+function isAppInstalledStandalone() {
+  return (
+    window.matchMedia("(display-mode: standalone)").matches ||
+    window.navigator.standalone === true
+  );
+}
+
+function showManualInstallGuide() {
+  const ua = navigator.userAgent || "";
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const steps = isIOS
+    ? [
+        "เปิดเว็บนี้ด้วยเบราว์เซอร์ Safari",
+        "แตะปุ่ม แชร์ (Share ⬆️) ที่แถบด้านล่างหรือด้านบน",
+        "เลื่อนลงแล้วเลือก "เพิ่มไปยังหน้าจอโฮม" (Add to Home Screen)",
+        "กด "เพิ่ม" (Add) เพื่อติดตั้งแอป Random classroom"
+      ]
+    : [
+        "เปิดเมนูของเบราว์เซอร์ (จุด 3 จุด ⋮ มุมขวาบน หรือไอคอนติดตั้งบนแถบที่อยู่)",
+        "เลือก "ติดตั้งแอป" (Install app) หรือ "เพิ่มลงในหน้าจอหลัก" (Add to Home screen)",
+        "กดยืนยันติดตั้งเพื่อสร้างไอคอน Random classroom บนอุปกรณ์"
+      ];
+
+  dom["install-steps"].innerHTML = "";
+  steps.forEach((text) => {
+    const li = document.createElement("li");
+    li.textContent = text;
+    dom["install-steps"].appendChild(li);
+  });
+  dom["install-modal"].classList.remove("hidden");
+}
+
+function initPWA() {
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch((err) => {
+        console.warn("Service Worker registration skipped:", err);
+      });
+    });
+  }
+
+  // ซ่อนปุ่มติดตั้งเมื่อเปิดใช้งานในโหมดแอปที่ติดตั้งแล้ว
+  if (isAppInstalledStandalone()) {
+    dom["btn-install-app"].classList.add("hidden");
+  }
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    if (!isAppInstalledStandalone()) {
+      dom["btn-install-app"].classList.remove("hidden");
+    }
+  });
+
+  window.addEventListener("appinstalled", () => {
+    state.deferredInstallPrompt = null;
+    dom["btn-install-app"].classList.add("hidden");
+    dom["install-modal"].classList.add("hidden");
+  });
+
+  dom["btn-install-app"].addEventListener("click", async () => {
+    if (state.deferredInstallPrompt) {
+      state.deferredInstallPrompt.prompt();
+      try {
+        const choice = await state.deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === "accepted") {
+          dom["btn-install-app"].classList.add("hidden");
+        }
+      } catch (_) {}
+      state.deferredInstallPrompt = null;
+    } else {
+      showManualInstallGuide();
+    }
+  });
+
+  dom["btn-close-install"].addEventListener("click", () => {
+    dom["install-modal"].classList.add("hidden");
+  });
+
+  window.addEventListener("offline", () => {
+    updateDbStatusUI(false, "โหมดออฟไลน์ (ใช้งานข้อมูลในเครื่อง)");
+  });
+
+  window.addEventListener("online", () => {
+    if (!state.db && typeof firebase !== "undefined") {
+      initStorageAndFirebase();
+    }
+  });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   cacheDom();
   bindEvents();
   initStorageAndFirebase();
+  initPWA();
 });
