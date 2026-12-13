@@ -396,20 +396,42 @@ function renderAll() {
   initRaceScene();
 }
 
-function showWinnerModal(names, snapshotDataUrl = null) {
+function showWinnerModal(names, snapshots = null) {
+  const nameList = Array.isArray(names) ? names.filter(Boolean) : [];
   dom["winner-list"].innerHTML = "";
-  names.forEach((name, idx) => {
-    const div = document.createElement("div");
-    div.className = "winner-badge";
-    div.textContent = names.length > 1 ? `อันดับ ${idx + 1}: ${name}` : name;
-    dom["winner-list"].appendChild(div);
-  });
-
-  if (snapshotDataUrl) {
-    dom["winner-snapshot"].src = snapshotDataUrl;
-    dom["winner-snapshot-wrap"].classList.remove("hidden");
+  if (nameList.length > 0) {
+    nameList.forEach((name, idx) => {
+      const div = document.createElement("div");
+      div.className = "winner-badge";
+      div.textContent = nameList.length > 1 ? `อันดับ ${idx + 1}: ${name}` : name;
+      dom["winner-list"].appendChild(div);
+    });
+    dom["winner-list"].classList.remove("hidden");
   } else {
-    dom["winner-snapshot-wrap"].classList.add("hidden");
+    dom["winner-list"].classList.add("hidden");
+  }
+
+  const snapshotList = Array.isArray(snapshots)
+    ? snapshots.filter(Boolean)
+    : snapshots
+      ? [snapshots]
+      : [];
+
+  const wrap = dom["winner-snapshot-wrap"];
+  wrap.innerHTML = "";
+  wrap.classList.remove("single-crop", "multi-crop");
+
+  if (snapshotList.length > 0) {
+    wrap.classList.add(snapshotList.length > 1 ? "multi-crop" : "single-crop");
+    snapshotList.forEach((src, idx) => {
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = `ภาพผู้โชคดีจากกล้อง AI คนที่ ${idx + 1}`;
+      wrap.appendChild(img);
+    });
+    wrap.classList.remove("hidden");
+  } else {
+    wrap.classList.add("hidden");
   }
 
   dom["winner-modal"].classList.remove("hidden");
@@ -1732,14 +1754,14 @@ async function detectCameraLoop() {
   state.camLoopId = requestAnimationFrame(detectCameraLoop);
 }
 
-function drawCameraFrame(ctx, video, width, height, scanningIdx = -1) {
+function drawCameraFrame(ctx, source, width, height, scanningIdx = -1, sourceAlreadyMirrored = false) {
   const mirror = state.camFacing === "user";
   ctx.save();
-  if (mirror) {
+  if (mirror && !sourceAlreadyMirrored) {
     ctx.translate(width, 0);
     ctx.scale(-1, 1);
   }
-  ctx.drawImage(video, 0, 0, width, height);
+  ctx.drawImage(source, 0, 0, width, height);
   ctx.restore();
 
   state.camDetections.forEach((box, idx) => {
@@ -1765,6 +1787,37 @@ function drawCameraFrame(ctx, video, width, height, scanningIdx = -1) {
   });
 }
 
+function cropCameraBox(sourceCanvas, box, mirror) {
+  const width = sourceCanvas.width;
+  const height = sourceCanvas.height;
+  const rawX = mirror ? width - (box.x + box.w) : box.x;
+  const rawY = box.y;
+
+  // ครอปพอดีกรอบ AI และจำกัดขอบไม่ให้เกินขนาดภาพ
+  const sx = Math.max(0, Math.min(width - 1, Math.round(rawX)));
+  const sy = Math.max(0, Math.min(height - 1, Math.round(rawY)));
+  const ex = Math.max(sx + 1, Math.min(width, Math.round(rawX + box.w)));
+  const ey = Math.max(sy + 1, Math.min(height, Math.round(rawY + box.h)));
+  const sw = ex - sx;
+  const sh = ey - sy;
+
+  // ขยายภาพครอปเล็กน้อยหากกรอบเป้าหมายมีขนาดเล็ก เพื่อให้เห็นชัดบนหน้าจอและทีวี
+  const minLongEdge = 420;
+  const longEdge = Math.max(sw, sh);
+  const scale = longEdge < minLongEdge ? minLongEdge / longEdge : 1;
+
+  const cropCanvas = document.createElement("canvas");
+  cropCanvas.width = Math.max(1, Math.round(sw * scale));
+  cropCanvas.height = Math.max(1, Math.round(sh * scale));
+
+  const cropCtx = cropCanvas.getContext("2d");
+  cropCtx.imageSmoothingEnabled = true;
+  cropCtx.imageSmoothingQuality = "high";
+  cropCtx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
+
+  return cropCanvas.toDataURL("image/png");
+}
+
 async function handleCameraRandomPick() {
   if (state.isBusy || !state.camRunning) return;
   if (state.camDetections.length === 0) {
@@ -1780,32 +1833,57 @@ async function handleCameraRandomPick() {
   const video = dom["camera-video"];
   const canvas = dom["camera-canvas"];
   const ctx = canvas.getContext("2d");
+  const mirror = state.camFacing === "user";
+
+  // จับภาพต้นฉบับแบบไร้กรอบในจังหวะเดียวกับพิกัดกรอบ AI เพื่อให้ครอปได้ตรงตัวบุคคลพอดี
+  const frameW = video.videoWidth || canvas.width;
+  const frameH = video.videoHeight || canvas.height;
+  if (canvas.width !== frameW || canvas.height !== frameH) {
+    canvas.width = frameW;
+    canvas.height = frameH;
+  }
+
+  const cleanCanvas = document.createElement("canvas");
+  cleanCanvas.width = frameW;
+  cleanCanvas.height = frameH;
+  const cleanCtx = cleanCanvas.getContext("2d");
+  cleanCtx.save();
+  if (mirror) {
+    cleanCtx.translate(frameW, 0);
+    cleanCtx.scale(-1, 1);
+  }
+  cleanCtx.drawImage(video, 0, 0, frameW, frameH);
+  cleanCtx.restore();
 
   const snapshotBoxes = [...state.camDetections];
   const requested = Math.max(1, parseInt(dom["draw-count"].value, 10) || 1);
   const pickCount = Math.min(requested, snapshotBoxes.length);
 
-  // วิ่งกรอบสแกนสุ่มบนภาพสด
+  // วิ่งกรอบสแกนสุ่มบนภาพที่จับไว้
   const steps = 20;
   for (let s = 0; s < steps; s++) {
     const randIdx = Math.floor(Math.random() * snapshotBoxes.length);
     state.camDetections = snapshotBoxes;
-    drawCameraFrame(ctx, video, canvas.width, canvas.height, randIdx);
+    drawCameraFrame(ctx, cleanCanvas, frameW, frameH, randIdx, true);
     SoundFX.tick(600 + s * 30);
     await sleep(70 + s * 7);
   }
 
-  // สุ่มล็อกผู้โชคดี
+  // สุ่มล็อกผู้โชคดีและครอปเฉพาะภาพคนที่ถูกสุ่มพอดีกรอบ AI (ซ่อนป้ายข้อความในหน้าต่างผลลัพธ์)
   const allIndices = snapshotBoxes.map((_, i) => i);
   const chosenIndices = pickRandomUnique(allIndices, pickCount);
   state.camLockedIndices = chosenIndices;
-  drawCameraFrame(ctx, video, canvas.width, canvas.height, -1);
+  drawCameraFrame(ctx, cleanCanvas, frameW, frameH, -1, true);
 
-  const snapshotUrl = canvas.toDataURL("image/png");
-  const winnerLabels = chosenIndices.map((i) => `ผู้โชคดีจากกล้อง (กรอบที่ #${i + 1})`);
+  const croppedSnapshots = chosenIndices.map((idx) =>
+    cropCameraBox(cleanCanvas, snapshotBoxes[idx], mirror)
+  );
 
-  dom["camera-status"].textContent = `🎉 ล็อกเป้าหมายเรียบร้อย: ${winnerLabels.join(", ")}`;
-  showWinnerModal(winnerLabels, snapshotUrl);
+  dom["camera-status"].textContent =
+    pickCount > 1
+      ? `🎉 สุ่มล็อกผู้โชคดีเรียบร้อยแล้ว (${pickCount} คน)`
+      : "🎉 สุ่มล็อกผู้โชคดีเรียบร้อยแล้ว!";
+  showWinnerModal([], croppedSnapshots);
 
   state.isBusy = false;
   dom["btn-cam-pick"].disabled = false;
@@ -2108,6 +2186,7 @@ function bindEvents() {
   // ปิดหน้าต่างผู้โชคดี
   dom["btn-close-winner"].addEventListener("click", () => {
     dom["winner-modal"].classList.add("hidden");
+    state.camLockedIndices = [];
   });
 
 }
